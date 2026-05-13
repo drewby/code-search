@@ -52,17 +52,69 @@
 - React SPA with Vite, Shiki (syntax highlighting), Tailwind CSS. Served as static files from FastAPI's `/static` mount. No separate frontend server. Needs Lambert to add `GET /api/chunk/{chunk_id}/context` endpoint by Phase 3.
 - **Ref:** `docs/plan/ux-design.md`
 
+### Dual-Mode Architecture (2026-05-13)
+
+#### ADR-005: Dual Storage Backend (Azure AI Search + SQLite)
+- **Date:** 2026-05-13 | **Author:** Ripley | **Status:** Accepted
+- Two index backends behind `IndexWriterStrategy` and `RetrieverBackend` protocols. Azure AI Search for cloud; SQLite + FTS5 + sqlite-vec for fully local. Config field `index.backend: "sqlite" | "azure_search"`. Developers can clone → install → serve → experiment with zero Azure dependency.
+- **Ref:** `docs/plan/architecture.md`
+
+#### ADR-006: Unified Local/Azure Application Architecture
+- **Date:** 2026-05-13 | **Author:** Ripley | **Status:** Accepted
+- One React + FastAPI app runs in both local and Azure modes. Backend selection is configuration-only. No code duplication, one Docker image. Ash builds backend-aware feature toggling via `/api/backends` discovery endpoint.
+- **Ref:** `docs/plan/architecture.md`
+
+#### ADR-007: Interactive Pipeline Visualization
+- **Date:** 2026-05-13 | **Author:** Ripley | **Status:** Accepted
+- Web UI shows pipeline stages (sync → chunk → summarize → embed → write) as visual nodes with strategy pickers. Live progress via SSE. Click "Run" to execute. Lowers experimentation barrier vs. editing YAML.
+- **Ref:** `docs/plan/architecture.md`
+
+#### SQLite as Alternative Search Backend
+- **Date:** 2026-05-13 | **Author:** Kane | **Status:** Proposed
+- SQLite FTS5 for BM25 (Porter stemming), sqlite-vec for kNN vector search, manual Python RRF with tunable k. Post-filtering for vector queries (over-fetch k*3). Sub-10ms local latency vs. 50-200ms Azure. Unlimited shadow indexes (copy .db file). Single-writer limitation acknowledged — not for multi-user production.
+- **Ref:** `docs/plan/search-retrieval.md`
+
+#### Dual IndexWriter & EventSink Protocol
+- **Date:** 2026-05-13 | **Author:** Parker | **Status:** Proposed
+- `IndexWriterStrategy` protocol with `AzureSearchIndexWriter` and `SQLiteIndexWriter` in registry. `EventSink` protocol for pipeline progress (StageStarted, StageProgress, FileProcessed, etc.) — mode-agnostic, fire-and-forget. `MetadataStore` protocol with PostgreSQL and SQLite implementations. Each strategy exposes `config_schema()` returning JSON Schema for UI rendering.
+- **Ref:** `docs/plan/ingestion-pipeline.md`
+
+#### Dual Storage Backend API
+- **Date:** 2026-05-13 | **Author:** Lambert | **Status:** Proposed
+- `IndexBackend` protocol with `search()`, `upsert()`, `delete()`, `count()`, `health_check()`. SQLite as unified local store (single .db replaces both Azure AI Search and PostgreSQL). SSE for pipeline progress (`/api/pipeline/events`). Backend selection: config + per-request override + auto-detection. Pipeline runs single-threaded, one-at-a-time (409 Conflict on concurrent).
+- **Ref:** `docs/plan/api-backend.md`
+
+#### Pipeline Visualization & Mode Switcher UX
+- **Date:** 2026-05-13 | **Author:** Ash | **Status:** Proposed
+- 4-tab navigation (Search, Pipeline, Experiments, Admin). Pipeline view shows 5-stage flow as interactive config with strategy dropdowns. Polling over WebSocket for MVP progress (2-3s interval). Global local/Azure mode toggle in header. Pipeline UI in Phase 3.5 (Weeks 7-9).
+- **Ref:** `docs/plan/ux-design.md`
+
+#### Local-First Roadmap Phasing
+- **Date:** 2026-05-13 | **Author:** Dallas | **Status:** Accepted
+- SQLite as Phase 1 backend (removes Brett→Parker dependency). Azure AI Search deferred to Phase 2 Week 3. Pipeline viz phased: basic controls Week 3, run history Week 4, full DAG Week 7. Eval harness must compare both backends (≤5% MRR delta target). Updated critical path: Phase 1 Parker→Kane (no Azure), Phase 2 Brett→Parker→Kane (Azure parity).
+- **Ref:** `docs/plan/roadmap.md`
+
+#### Consolidated Decisions Overview
+- **Date:** 2026-05-12 | **Author:** Ripley | **Status:** Delivered
+- Created `docs/plan/decisions-overview.md` — single document synthesizing all technical decisions from plan docs and decision inbox. Executive summary, all ADRs, infrastructure, search, ingestion, API, UX decisions, cross-team dependencies, and open questions.
+- **Ref:** `docs/plan/decisions-overview.md`
+
 ## Open Cross-Team Dependencies
 
 | Need | From | For | By |
 |------|------|-----|----|
-| AI Search Basic tier confirmation | Brett, Dallas | Kane | Week 0 |
+| AI Search Basic tier confirmation | Brett, Dallas | Kane | Week 3 (Phase 2) |
 | Chunk context API endpoint | Lambert | Ash | Week 6 |
 | `Retriever.retrieve()` / `Ranker.rank()` signatures | Kane | Lambert | Week 2 |
 | `run_pipeline()` / `RepoSyncer` as callable modules | Parker | Lambert | Week 2 |
-| Index schema finalized | Kane | Parker | Week 2 |
-| PostgreSQL + AI Search + OpenAI provisioned | Brett | Parker, Kane | Week 2 |
-| At least one repo indexed | Parker | Kane (eval dataset) | Week 1 |
+| Index schema finalized | Kane | Parker | Week 1 |
+| SQLite IndexWriter + Retriever | Parker, Kane | Lambert, Ash | Week 2 |
+| `IndexBackend` / `MetadataStore` protocol interfaces | Ripley | Parker, Lambert, Kane | Week 1 |
+| `/api/pipeline/run` + SSE progress | Lambert | Ash | Week 3 |
+| `/api/backends` discovery endpoint | Lambert | Ash | Week 3 |
+| `config_schema()` on all strategies | Parker | Lambert, Ash | Week 3 |
+| Backend parity eval (≤5% MRR delta) | Kane | Ripley (decision) | Week 4 |
+| At least one repo indexed (SQLite) | Parker | Kane (eval dataset) | Week 1 |
 
 ## Governance
 
