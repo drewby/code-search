@@ -1,0 +1,24 @@
+{
+  "universe_usage_history": [
+    {
+      "universe": "Alien",
+      "assignment_id": "code-search-init-2026-05-12",
+      "used_at": "2026-05-12T00:00:00Z"
+    }
+  ],
+  "assignment_cast_snapshots": {
+    "code-search-init-2026-05-12": {
+      "universe": "Alien",
+      "agents": {
+        "dev-lead": "Ripley",
+        "tpm": "Dallas",
+        "search-engineer": "Kane",
+        "pipeline-engineer": "Parker",
+        "backend-engineer": "Lambert",
+        "infra-engineer": "Brett",
+        "designer": "Ash"
+      },
+      "created_at": "2026-05-12T00:00:00Z"
+    }
+  }
+}
