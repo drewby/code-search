@@ -187,7 +187,26 @@ Per PRD section 12, these are explicitly deferred:
 
 ---
 
-## 7. File Structure
+## 7. Aspire Orchestration
+
+**Full design:** [docs/plan/aspire-integration.md](aspire-integration.md)
+
+The project uses .NET Aspire as its local development orchestrator. Aspire does **not** provision Azure resources — that remains Bicep's job. Aspire's role is:
+
+- **Dev-time process orchestration:** `aspire start` launches the FastAPI backend (uvicorn) and Vite dev server (React) together, with service discovery wired automatically.
+- **Environment variable injection:** Aspire injects connection strings, API keys, and service discovery URLs into all processes. In Azure mode, it injects the connection strings from `infra/main.bicep` outputs.
+- **Observability:** The Aspire Dashboard is the primary local debugging interface. All OTel traces, metrics, and logs from the Python backend and CLI pipeline flow to the dashboard via OTLP. In Azure mode, telemetry also flows to Application Insights (from `infra/main.bicep`'s App Insights resource).
+
+**Key points for infra:**
+- `infra/main.bicep` outputs (search endpoint, Key Vault URI, App Insights connection string, etc.) feed into Aspire's Azure mode parameters.
+- No Bicep changes needed for Aspire — it's a dev tool, not a deployed resource.
+- The AppHost lives in `apphost/apphost.ts` (TypeScript, to match the Python + JS project).
+
+**Added:** 2026-05-14
+
+---
+
+## 8. File Structure
 
 ```
 infra/
@@ -195,6 +214,10 @@ infra/
   main.bicepparam       # Default parameters
   modules/              # Future: per-resource modules as complexity grows
   README.md             # Future: deployment instructions
+apphost/
+  apphost.ts            # Aspire AppHost (TypeScript)
+  package.json          # AppHost dependencies
+aspire.config.json      # Points Aspire CLI to apphost/
 ```
 
 ---
