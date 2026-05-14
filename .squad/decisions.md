@@ -99,6 +99,13 @@
 - Created `docs/plan/decisions-overview.md` — single document synthesizing all technical decisions from plan docs and decision inbox. Executive summary, all ADRs, infrastructure, search, ingestion, API, UX decisions, cross-team dependencies, and open questions.
 - **Ref:** `docs/plan/decisions-overview.md`
 
+### Aspire Integration (2026-05-14)
+
+#### ADR-008: Aspire Orchestration for Local Development
+- **Date:** 2026-05-14 | **Author:** Brett | **Status:** Proposed
+- TypeScript AppHost using `AddUvicornApp` (Python/FastAPI backend) and `AddViteApp` (React frontend). OTLP telemetry routed to Aspire Dashboard for unified traces, metrics, and logs. Dual local/Azure mode: local uses Aspire Dashboard, Azure uses Application Insights. Observability integration via OpenTelemetry SDK in both services.
+- **Ref:** `docs/plan/infrastructure.md`
+
 ## Open Cross-Team Dependencies
 
 | Need | From | For | By |
