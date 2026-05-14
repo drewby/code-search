@@ -32,3 +32,22 @@
 **User preferences:**
 - Drew wants incremental deployment — prove we can deploy first, add services over time.
 - "Step 0" nomenclature for the foundation deploy.
+
+### 2026-05-14 — Aspire Integration Design Doc
+
+**Deliverables created:**
+- `docs/plan/aspire-integration.md` — Full design doc for .NET Aspire orchestration of the code-search system. Covers AppHost design (TypeScript), ServiceDefaults equivalent for Python, observability integration, local vs Azure mode switching, phasing, and team responsibilities.
+- Updated `docs/plan/infrastructure.md` — Added Section 7 (Aspire Orchestration) pointing to the full design doc, and updated file structure to include `apphost/` directory.
+
+**Architecture decisions:**
+- TypeScript AppHost (not C#): The project has zero .NET app code. TS AppHost natively supports `addUvicornApp` (FastAPI) and `addViteApp` (React) without MSBuild/.csproj overhead.
+- Aspire does NOT provision Azure resources — Bicep remains the IaC tool. Aspire connects to existing Azure resources via injected environment variables.
+- `CODESEARCH_MODE` parameter ("local" or "azure") controls backend selection. Local mode needs zero Azure resources; Azure mode injects connection strings from Bicep outputs.
+- OTel OTLP exporter replaces console exporters locally — Aspire Dashboard becomes the primary debugging interface. In Azure mode, dual export to Aspire Dashboard + App Insights.
+- Pipeline CLI reads `OTEL_EXPORTER_OTLP_ENDPOINT` when set, enabling pipeline traces in the Aspire Dashboard. Falls back gracefully when Aspire isn't running.
+- Aspire integration is Week 1 work — minimal effort (~30 lines TS AppHost, 3-line health endpoint, one-time OTel config) with immediate observability payoff.
+
+**Key file paths:**
+- Aspire integration design: `docs/plan/aspire-integration.md`
+- Infrastructure plan (updated): `docs/plan/infrastructure.md`
+- Decision record: `.squad/decisions/inbox/brett-aspire-integration.md`
