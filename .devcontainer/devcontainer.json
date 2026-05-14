@@ -1,0 +1,31 @@
+{
+	"name": "Code Search devcontainer",
+	"image": "mcr.microsoft.com/devcontainers/dotnet:10.0",
+	"features": {
+		"ghcr.io/devcontainers/features/docker-in-docker:2": {},
+		"ghcr.io/devcontainers/features/azure-cli:1": {},
+		"ghcr.io/devcontainers/features/github-cli:1": {},
+		"ghcr.io/devcontainers/features/node:1": {
+			"version": "lts"
+		}
+	},
+  "mounts": [
+		// "source=${localEnv:HOME}/src/dotnet10,target=/workspaces/dotnet10,type=bind,consistency=cached",
+    "source=${localEnv:HOME}${localEnv:USERPROFILE}/.ssh,target=/home/vscode/.ssh,type=bind,consistency=cached"
+			],
+	"onCreateCommand": "sudo apt-get update -qq && sudo apt-get install -y -qq libpython3.12-stdlib python3-pip > /dev/null 2>&1 && curl -sSL https://aspire.dev/install.sh | bash && curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh | bash -s -- --to /home/vscode/.local/bin && curl -LsSf https://astral.sh/uv/install.sh | sh && npx -y playwright install chromium --with-deps && npx -y @playwright/mcp install-browser chrome-for-testing",
+	"postCreateCommand": "echo 'export PATH=\"$HOME/.local/bin:$PATH\"' >> /home/vscode/.zshrc && npm install -g @github/copilot @bradygaster/squad-cli @vscode/vsce && uv tool install mcp-server-fetch && (cd /tmp && git clone https://github.com/swigerb/squad-pod.git && cd squad-pod && npm install && cd webview-ui && npm install && cd .. && npm run build && echo y | vsce package --allow-missing-repository --baseImagesUrl https://raw.githubusercontent.com/swigerb/squad-pod/master/ --baseContentUrl https://raw.githubusercontent.com/swigerb/squad-pod/master/ && code --install-extension squad-pod-0.1.0.vsix || true)",
+  "containerEnv": {
+    "SHELL": "/usr/bin/zsh",
+    "GH_PAGER": "cat",
+    "NODE_EXTRA_CA_CERTS": "/etc/ssl/certs/ca-certificates.crt"
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "csharpfritz.squadui"
+      ]
+    }
+  },
+  "postStartCommand": "if [ -f tmp/localhost.crt ]; then sudo cp tmp/localhost.crt /usr/local/share/ca-certificates/localhost.crt && sudo update-ca-certificates; fi"
+}
