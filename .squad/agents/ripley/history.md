@@ -73,3 +73,11 @@
 **Key files:**
 - Decisions overview: `docs/plan/decisions-overview.md`
 - Decision inbox files: `.squad/decisions/inbox/*.md` (7 files from each team member + 1 consolidated)
+
+### 2026-05-15 — Experiments & Hypotheses Tracking Log
+
+- Created `docs/plan/experiments.md` — living research backlog of 10 experiments.
+- Covers: nested chunking behavior (EXP-001), oversized function rate (EXP-002), embedding model comparison (EXP-003), BM25 weight tuning (EXP-004), summary impact on retrieval (EXP-005), and SQLite vs Azure parity (EXP-010).
+- Format: research backlog with status tracking. Entries graduate to ADRs or roadmap items once data arrives.
+- Kane owns EXP-004/005/010, Parker owns EXP-001/002.
+- Decision record merged to `.squad/decisions.md` by Scribe.

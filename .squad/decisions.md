@@ -106,6 +106,28 @@
 - TypeScript AppHost using `AddUvicornApp` (Python/FastAPI backend) and `AddViteApp` (React frontend). OTLP telemetry routed to Aspire Dashboard for unified traces, metrics, and logs. Dual local/Azure mode: local uses Aspire Dashboard, Azure uses Application Insights. Observability integration via OpenTelemetry SDK in both services.
 - **Ref:** `docs/plan/infrastructure.md`
 
+### Design Gap Analysis (2026-05-15)
+
+#### Chunk ID Stability & Vector Field Sizing
+- **Date:** 2026-05-15 | **Author:** Parker | **Status:** Proposed
+- Chunk ID formula changed from `SHA256(repo_id + file_path + chunk_index)` to `SHA256(repo_id + file_path + content_hash + start_line)` — stable across re-indexing, eliminates orphaned eval judgments. Added tokenizer/embedding model mismatch validation warning. Added vector field sizing table: ~6KB/chunk (identity only, ~330K chunks on Basic) to ~36KB+/chunk (all enrichments × 2 languages, ~55K chunks on Basic).
+- **Ref:** `docs/plan/ingestion-pipeline.md`
+
+#### Multi-Enrichment Pipeline & Configurable Tokenizer
+- **Date:** 2026-05-15 | **Author:** Parker | **Status:** Proposed
+- Generalized summarizer to 1:N enrichment pipeline: `Chunk → List[Enrichment] → Dict[field_name, Vector]`. Enrichment types: identity, llm_summary, query_prediction, docstring_extract. Cache key now `SHA256(content_hash + type + language + version)`. `TokenizerStrategy` protocol with 4 implementations (tiktoken_cl100k, tiktoken_o200k, sentencepiece, character_estimate). `SUMMARIZER_REGISTRY` replaced by `ENRICHMENT_REGISTRY`.
+- **Ref:** `docs/plan/ingestion-pipeline.md`
+
+#### Eval Dataset Bootstrapping, Latency Observability & Testable Hypotheses
+- **Date:** 2026-05-15 | **Author:** Kane | **Status:** Proposed
+- Eval bootstrapping: Flask/Requests/Click repos, ~80 queries (40 manual + 40 LLM-assisted), 2-grader protocol, 0–3 relevance scale. 50 queries graded by Week 1 (hard gate). Latency observability: mandatory `embed_ms`, `retrieve_ms`, `rerank_ms`, `total_ms` fields on every query result; p50/p95/p99 per strategy combo. BM25 field weights (`file_path: 2.0x`, `summary: 1.5x`) marked as hypotheses for Phase 2 eval sweep. Summary quality validation: compare `hybrid_rrf` vs `hybrid_rrf_summary` NDCG@10; Phase 2 stretch 50-sample human rating.
+- **Ref:** `docs/plan/search-retrieval.md`
+
+#### Experiments & Hypotheses Tracking Log
+- **Date:** 2026-05-15 | **Author:** Ripley | **Status:** Delivered
+- Created `docs/plan/experiments.md` — living research backlog of 10 experiments covering chunking, retrieval tuning, embedding model comparison, and backend parity. Entries graduate into ADRs or roadmap items once data is collected. Kane owns EXP-004/005/010, Parker owns EXP-001/002.
+- **Ref:** `docs/plan/experiments.md`
+
 ## Open Cross-Team Dependencies
 
 | Need | From | For | By |

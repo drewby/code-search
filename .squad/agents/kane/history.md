@@ -49,3 +49,12 @@
 
 **Files modified:**
 - `docs/plan/search-retrieval.md` — Added Sections 8-12 covering SQLite backend, abstraction layer, index schema, RRF implementation, eval consistency, and tradeoffs.
+
+### 2026-05-15 — Eval Bootstrapping, Latency Observability, Testable Hypotheses
+
+- Updated `docs/plan/search-retrieval.md` with four targeted improvements:
+  1. **Eval dataset bootstrapping methodology (Section 3.6):** Flask/Requests/Click repos, ~80 queries (40 manual + 40 LLM-assisted), 2-grader protocol, 0–3 relevance scale. 50 queries by Week 1 (hard gate), 100+ by Week 2.
+  2. **Query latency observability (Section 3.8):** Mandatory `embed_ms`, `retrieve_ms`, `rerank_ms`, `total_ms` on every query result. Baseline p50/p95/p99 per strategy combo.
+  3. **BM25 weights as hypotheses (Section 1.4):** `file_path: 2.0x`, `summary: 1.5x` marked as initial hypotheses for Phase 2 eval sweep across `{1.0, 1.5, 2.0, 3.0}`.
+  4. **Summary quality validation (Section 5.5):** Indirect NDCG comparison (`hybrid_rrf` vs `hybrid_rrf_summary`) + Phase 2 stretch 50-sample human rating.
+- Decision record merged to `.squad/decisions.md` by Scribe.

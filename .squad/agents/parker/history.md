@@ -43,3 +43,25 @@
   - **Brute-force cosine similarity is acceptable for local mode.** O(n) scan is fine for <100K chunks. Not for production — that's Azure AI Search.
   - **MetadataStore protocol abstracts PostgreSQL vs SQLite.** Pipeline code never touches database directly — goes through protocol methods.
   - **Config schema per strategy class.** Each strategy exposes `config_schema()` classmethod returning JSON Schema. UI renders forms dynamically.
+
+### 2026-05-15 — Multi-Enrichment Pipeline & Configurable Tokenizer
+
+- Updated `docs/plan/ingestion-pipeline.md` with two major design changes:
+  1. **1:N enrichments per chunk:** Replaced single `Summary` per chunk with `List[Enrichment]`. Each enrichment (identity, llm_summary, query_prediction, docstring_extract) is independently embeddable into its own vector field. `EnrichmentPipeline` orchestrates multiple `EnrichmentStrategy` implementations.
+  2. **Configurable tokenizer:** `TokenizerStrategy` protocol with four implementations (tiktoken_cl100k, tiktoken_o200k, sentencepiece, character_estimate). Injected into chunker at construction. Eliminates hardcoded tiktoken dependency.
+- Key design changes:
+  - **`SUMMARIZER_REGISTRY` replaced by `ENRICHMENT_REGISTRY`.** Same strategy pattern (ADR-003), more general.
+  - **Cache key now includes enrichment type + language.** `SHA256(content_hash + type + language + version)` instead of `(content_hash, prompt_version)`. Adding Japanese summaries doesn't invalidate English summary cache.
+  - **`summary_cache` table replaced by `enrichment_cache` table.** Different PK, richer schema.
+  - **IndexWriter `add()` signature changed.** Now takes `(chunk, enrichments, vectors)` instead of `(chunk, summary, content_vector, summary_vector)`. Vector field names are enrichment-driven.
+  - **`embed_target` config deprecated** in favor of enrichment config list. Backward compat mapping provided.
+  - **HyDE query predictions** added as enrichment type. LLM generates hypothetical queries for each chunk.
+- Decision record: `.squad/decisions/inbox/parker-enrichment-tokenizer.md`
+
+### 2026-05-15 — Chunk ID Stability, Tokenizer Validation, Vector Field Sizing
+
+- Updated `docs/plan/ingestion-pipeline.md` with three targeted fixes:
+  1. **Chunk ID formula changed:** From `SHA256(repo_id + file_path + chunk_index)` to `SHA256(repo_id + file_path + content_hash + start_line)`. Ordinal index was unstable — adding a function shifted all indices below, orphaning eval judgments.
+  2. **Tokenizer/embedding model validation warning:** `codesearch config validate` warns when chunker tokenizer and embedding model use different token counting. Warning, not error.
+  3. **Vector field sizing table (Section 4.9):** ~6KB/chunk (identity only, ~330K chunks on Basic tier) to ~36KB+/chunk (all enrichments × 2 languages, ~55K chunks). Guidance: most experiments need only code + one summary language.
+- Decision records merged to `.squad/decisions.md` by Scribe.
