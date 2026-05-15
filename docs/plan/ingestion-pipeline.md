@@ -2,8 +2,8 @@
 
 **Author:** Parker (Data / ML Pipeline Engineer)
 **Date:** 2026-05-12
-**Status:** Draft — updated 2026-05-13 (interactive mode, dual index, local-only mode)
-**Last Updated:** 2026-05-13
+**Status:** Draft — updated 2026-05-15 (multi-enrichment, configurable tokenizer)
+**Last Updated:** 2026-05-15
 **PRD Reference:** [docs/prd-code-search-mvp.md](../prd-code-search-mvp.md)
 **Architecture Reference:** [docs/plan/architecture.md](architecture.md)
 **Roadmap Reference:** [docs/plan/roadmap.md](roadmap.md)
@@ -16,17 +16,18 @@ The ingestion pipeline takes public GitHub repos from source to searchable index
 
 ```
 ┌──────────────┐     ┌──────────────┐     ┌──────────────┐     ┌──────────────┐     ┌──────────────┐
-│  Repo Sync   │────▶│   Chunker    │────▶│  Summarizer  │────▶│   Embedder   │────▶│ Index Writer  │
+│  Repo Sync   │────▶│   Chunker    │────▶│  Enricher    │────▶│   Embedder   │────▶│ Index Writer  │
 │              │     │              │     │              │     │              │     │              │
-│ git clone/   │     │ tree-sitter  │     │ LLM summary  │     │ batch embed  │     │ AI Search    │
-│ git pull +   │     │ AST parse,   │     │ or `none`,   │     │ w/ content-  │     │ upsert,      │
-│ diff detect  │     │ strategy     │     │ cache by     │     │ hash dedup   │     │ batch 1000,  │
-│              │     │ pattern      │     │ hash+version │     │ from cache   │     │ delete stale │
+│ git clone/   │     │ tree-sitter  │     │ 1:N enrich-  │     │ batch embed  │     │ AI Search    │
+│ git pull +   │     │ AST parse,   │     │ ments per    │     │ per enrich-  │     │ upsert,      │
+│ diff detect  │     │ strategy     │     │ chunk, each  │     │ ment, w/     │     │ batch 1000,  │
+│              │     │ pattern      │     │ independently│     │ content-hash │     │ delete stale │
+│              │     │              │     │ embeddable   │     │ dedup        │     │              │
 └──────────────┘     └──────────────┘     └──────────────┘     └──────────────┘     └──────────────┘
       │                     │                    │                    │                    │
       ▼                     ▼                    ▼                    ▼                    ▼
-  Changeset            List[Chunk]          List[Summary]       List[Vector]         Index updated
-  (per-file)          w/ content_hash      w/ summary_hash     (cached or new)
+  Changeset            List[Chunk]       List[Enrichment]   Dict[field, Vector]    Index updated
+  (per-file)          w/ content_hash     per chunk           (cached or new)
 ```
 
 ### Data contracts between stages
@@ -37,9 +38,9 @@ Each stage reads a well-defined input and writes a well-defined output. The pipe
 |-------|-------|--------|-------------|
 | Repo Sync | Config (repo URLs) | `List[FileChange]` | `repos.last_indexed_sha` |
 | Chunker | `FileChange` | `List[Chunk]` with `content_hash` | — |
-| Summarizer | `Chunk` | `Summary` | `summary_cache` by `(content_hash, prompt_version)` |
-| Embedder | `text` (code, summary, or both) | `Vector` | `chunk_cache` by `(content_hash, model_id)` |
-| Index Writer | `Chunk` + `Summary` + `Vector` | Upserted documents in AI Search | — |
+| Enricher | `Chunk` | `List[Enrichment]` (1:N per chunk) | `enrichment_cache` by `(content_hash, enrichment_type, language)` |
+| Embedder | `Enrichment.text` (per enrichment) | `Dict[field_name, Vector]` | `chunk_cache` by `(cache_key, model_id)` |
+| Index Writer | `Chunk` + `List[Enrichment]` + `Dict[field, Vector]` | Upserted documents in AI Search | — |
 
 ### Pipeline orchestrator (Updated 2026-05-13)
 
@@ -54,8 +55,9 @@ def run_pipeline(
     sink = event_sink or NullEventSink()
 
     syncer = RepoSyncer(config.sync)
-    chunker = CHUNKER_REGISTRY[config.chunker.strategy](config.chunker)
-    summarizer = SUMMARIZER_REGISTRY[config.summarizer.strategy](config.summarizer)
+    tokenizer = TOKENIZER_REGISTRY[config.tokenizer.strategy](config.tokenizer)
+    chunker = CHUNKER_REGISTRY[config.chunker.strategy](config.chunker, tokenizer)
+    enricher = EnrichmentPipeline(config.enrichments)  # runs configured enrichment strategies
     embedder = EMBEDDER_REGISTRY[config.embedder.model_id](config.embedder)
     writer = INDEX_WRITER_REGISTRY[config.index.target](config.index)  # "azure_ai_search" or "sqlite"
 
@@ -86,16 +88,25 @@ def run_pipeline(
             for chunk in chunks:
                 sink.emit(ChunkCreated(chunk_id=chunk.chunk_id, content_hash=chunk.content_hash))
 
-                summary = summarizer.summarize(chunk)
-                embed_text = build_embed_text(chunk, summary, config.embedder.embed_target)
-                vector = embedder.embed_single(embed_text, chunk.content_hash)
+                # 1:N enrichments per chunk (identity, summary, query predictions, etc.)
+                enrichments = enricher.enrich(chunk)
+                sink.emit(EnrichmentCompleted(chunk_id=chunk.chunk_id,
+                                              enrichment_count=len(enrichments)))
 
-                if embedder.last_was_cached:
-                    sink.emit(EmbeddingCached(chunk_id=chunk.chunk_id))
-                else:
-                    sink.emit(EmbeddingComputed(chunk_id=chunk.chunk_id))
+                # Each enrichment gets its own embedding into a separate vector field
+                vectors: dict[str, list[float]] = {}
+                for enrichment in enrichments:
+                    vector = embedder.embed_single(enrichment.text, enrichment.cache_key)
+                    vectors[enrichment.field_name] = vector
 
-                writer.add(chunk, summary, vector)
+                    if embedder.last_was_cached:
+                        sink.emit(EmbeddingCached(chunk_id=chunk.chunk_id,
+                                                  field_name=enrichment.field_name))
+                    else:
+                        sink.emit(EmbeddingComputed(chunk_id=chunk.chunk_id,
+                                                    field_name=enrichment.field_name))
+
+                writer.add(chunk, enrichments, vectors)
 
             sink.emit(StageProgress(stage="chunking", repo_id=repo.repo_id,
                                     files_done=i + 1, files_total=len(changeset.files)))
@@ -271,7 +282,11 @@ Directly from PRD section 5.2:
 ```python
 @dataclass
 class Chunk:
-    chunk_id: str         # SHA256(repo_id + file_path + chunk_index)
+    chunk_id: str         # SHA256(repo_id + file_path + content_hash + start_line)
+                          # Stable across re-indexing: same content at same location = same ID.
+                          # Unique per occurrence: identical code in two files gets two IDs
+                          # (correct for search — we want separate results per file).
+                          # content_hash-based embedding/summary caching handles dedup for API costs.
     repo_id: str
     file_path: str
     language: str
@@ -335,25 +350,130 @@ FUNCTION_NODE_TYPES = {
 }
 ```
 
-### 3.4 Strategy implementations
+### 3.4 Tokenizer configuration (Updated 2026-05-15)
+
+Different embedding models use different tokenizers. The tokenizer is used by the chunker for splitting decisions (`max_chunk_tokens`) and by the embedder for token counting. Rather than hardcoding `tiktoken` with `cl100k_base`, the tokenizer is configurable per pipeline run.
+
+#### `TokenizerStrategy` protocol
+
+```python
+class TokenizerStrategy(Protocol):
+    strategy_id: str
+
+    def encode(self, text: str) -> list[int]:
+        """Encode text to token IDs."""
+        ...
+
+    def decode(self, tokens: list[int]) -> str:
+        """Decode token IDs back to text."""
+        ...
+
+    def count_tokens(self, text: str) -> int:
+        """Count the number of tokens in the text."""
+        ...
+```
+
+#### Strategy implementations
+
+| Strategy ID | Backend | Use case |
+|---|---|---|
+| `tiktoken_cl100k` | `tiktoken` with `cl100k_base` | OpenAI `text-embedding-3-*`, `gpt-4o-mini` |
+| `tiktoken_o200k` | `tiktoken` with `o200k_base` | Newer OpenAI models (GPT-4o, o-series) |
+| `sentencepiece` | `sentencepiece` library | Voyage, Cohere, and other non-OpenAI models |
+| `character_estimate` | `len(text) // 4` | Cheap fallback when exact counting isn't needed |
+
+```python
+TOKENIZER_REGISTRY: dict[str, type[TokenizerStrategy]] = {
+    "tiktoken_cl100k": TiktokenCl100kTokenizer,
+    "tiktoken_o200k": TiktokenO200kTokenizer,
+    "sentencepiece": SentencePieceTokenizer,
+    "character_estimate": CharacterEstimateTokenizer,
+}
+
+class TiktokenCl100kTokenizer:
+    strategy_id = "tiktoken_cl100k"
+
+    def __init__(self, config: dict):
+        import tiktoken
+        self.enc = tiktoken.get_encoding("cl100k_base")
+
+    def encode(self, text: str) -> list[int]:
+        return self.enc.encode(text)
+
+    def decode(self, tokens: list[int]) -> str:
+        return self.enc.decode(tokens)
+
+    def count_tokens(self, text: str) -> int:
+        return len(self.enc.encode(text))
+
+class CharacterEstimateTokenizer:
+    strategy_id = "character_estimate"
+
+    def __init__(self, config: dict):
+        self.chars_per_token = config.get("chars_per_token", 4)
+
+    def encode(self, text: str) -> list[int]:
+        raise NotImplementedError("character_estimate does not support encode/decode")
+
+    def decode(self, tokens: list[int]) -> str:
+        raise NotImplementedError("character_estimate does not support encode/decode")
+
+    def count_tokens(self, text: str) -> int:
+        return len(text) // self.chars_per_token
+```
+
+#### YAML config for tokenizer
+
+```yaml
+tokenizer:
+  strategy: "tiktoken_cl100k"    # default, matches OpenAI embedding models
+
+# For Voyage models:
+tokenizer:
+  strategy: "sentencepiece"
+  model_path: "./data/tokenizers/voyage.model"  # local SPM model file
+
+# Cheap fallback (no dependency install):
+tokenizer:
+  strategy: "character_estimate"
+  chars_per_token: 4
+```
+
+The tokenizer is injected into the chunker at construction time. The chunker uses it for all token counting instead of directly importing `tiktoken`.
+
+#### Configuration validation: tokenizer / embedding model pairing
+
+The tokenizer is now configurable, but nothing prevents misconfiguration where the chunker's tokenizer diverges from the embedding model's native tokenizer. If they don't match, chunks sized to 1000 tiktoken tokens might be 1200 sentencepiece tokens, silently busting context windows or inflating costs. The `codesearch config validate` command should **warn** (not error) when the chunker tokenizer and embedder model use different token counting. It's a warning because there are valid reasons to mix — e.g., using a universal chunker across multiple embedding experiments — but the mismatch should be visible.
+
+| Chunker tokenizer | Recommended embedding models | Notes |
+|---|---|---|
+| `tiktoken_cl100k` | `text-embedding-3-small`, `text-embedding-3-large` | OpenAI native tokenizer |
+| `tiktoken_o200k` | GPT-4o-series, o-series | Newer OpenAI tokenizer |
+| `sentencepiece` | `voyage-3.5`, `voyage-code-3`, Cohere models | Non-OpenAI models |
+| `character_estimate` | Any (approximate) | Acceptable for prototyping; warn on production runs |
+
+### 3.5 Strategy implementations
 
 #### `fixed_size` — baseline
 
-Split content every N tokens with M token overlap. Uses `tiktoken` for token counting (cl100k_base encoding, matching OpenAI models).
+Split content every N tokens with M token overlap. Uses the configured tokenizer (default: `tiktoken_cl100k`) for token counting.
 
 ```python
 class FixedSizeChunker:
     strategy_id = "fixed_size"
 
+    def __init__(self, config: dict, tokenizer: TokenizerStrategy):
+        self.tokenizer = tokenizer
+
     def chunk(self, file_path, content, language, config):
-        tokens = tokenize(content)
+        tokens = self.tokenizer.encode(content)
         max_tokens = config.get("max_chunk_tokens", 1000)
         overlap = config.get("overlap_tokens", 100)
         chunks = []
         start = 0
         while start < len(tokens):
             end = min(start + max_tokens, len(tokens))
-            chunk_text = detokenize(tokens[start:end])
+            chunk_text = self.tokenizer.decode(tokens[start:end])
             chunks.append(make_chunk(chunk_text, ...))
             start += max_tokens - overlap
         return chunks
@@ -435,7 +555,7 @@ class HybridChunker:
             return FixedSizeChunker().chunk(file_path, content, language, config)
 ```
 
-### 3.5 Content hash computation
+### 3.6 Content hash computation
 
 Every chunk gets a `content_hash` — SHA-256 of the raw chunk text. This is the cache key for embedding and summary reuse.
 
@@ -448,7 +568,7 @@ def compute_content_hash(content: str) -> str:
 
 The hash is computed on the **normalized** chunk text: trimmed trailing whitespace, normalized line endings to `\n`. This prevents whitespace-only changes from busting the cache.
 
-### 3.6 Language support matrix
+### 3.7 Language support matrix
 
 Languages with `tree-sitter-languages` grammar support (AST-aware chunking):
 
@@ -473,52 +593,153 @@ Languages without tree-sitter grammars fall back to `fixed_size` chunking when u
 
 ---
 
-## 4. Summarizer Design
+## 4. Enrichment Design (Updated 2026-05-15)
 
 ### 4.1 Purpose
 
-Generate a 1–3 sentence natural language description of each code chunk. Summaries bridge the vocabulary gap between English queries ("function that validates email") and code syntax (`def validate_email(addr: str) -> bool`). Greptile's research showed +12% similarity improvement when embedding summaries alongside code.
+Generate supplemental representations of each code chunk that improve search recall. The original design assumed 1 summary per chunk, but real-world search needs **1:N enrichments per chunk**. Each enrichment is independently embeddable into its own vector field, enabling multi-vector retrieval strategies.
 
-### 4.2 Summary data model
+Use cases for multiple enrichments:
+- **Identity enrichment** — the raw code itself (always present)
+- **English summary** — natural language description bridging query vocabulary to code syntax
+- **Japanese summary** — same chunk described in Japanese for multilingual search
+- **Query predictions (HyDE)** — LLM-generated hypothetical queries a user might type to find this chunk
+- **Docstring extraction** — existing documentation pulled from the code
+
+Each enrichment type produces text that gets embedded into a dedicated vector field in the index. Kane's retrieval pipeline can then run multi-vector RRF across any combination of these fields.
+
+### 4.2 Enrichment data model
 
 ```python
 @dataclass
-class Summary:
+class Enrichment:
     chunk_id: str
-    summary_text: str       # 1–3 sentence description
-    summary_hash: str       # SHA256(summary_text)
-    model_id: str           # which LLM generated this
-    summary_version: str    # strategy version for cache invalidation
+    enrichment_type: str     # "identity" | "summary" | "summary_ja" | "query_prediction" | "docstring"
+    field_name: str          # vector field name in the index: "content_vector", "summary_vector", etc.
+    text: str                # the enrichment text to embed
+    language: str            # "en", "ja", "code", etc.
+    model_id: str            # which LLM generated this (or "none" for identity/docstring)
+    enrichment_version: str  # version string for cache invalidation
+    cache_key: str           # derived: SHA256(content_hash + enrichment_type + language + enrichment_version)
+
+@dataclass
+class EnrichmentConfig:
+    enrichment_type: str     # strategy ID
+    field_name: str          # target vector field name
+    language: str            # output language
+    enabled: bool = True
+    params: dict = field(default_factory=dict)  # strategy-specific params (model, prompt, etc.)
 ```
 
-### 4.3 Strategy implementations
-
-#### `none` — skip summarization
-
-Returns an empty summary. The embedder embeds raw code only. This is the **cheap baseline** for pipeline testing — proves the pipeline end-to-end without LLM costs.
+The `cache_key` is the critical change from the old design. Instead of caching by just `(content_hash, prompt_version)`, we cache by `(content_hash, enrichment_type, language, enrichment_version)`. This lets the same chunk have independently cached enrichments for different types and languages.
 
 ```python
-class NoneSummarizer:
-    strategy_id = "none"
+def compute_enrichment_cache_key(content_hash: str, enrichment_type: str,
+                                  language: str, version: str) -> str:
+    raw = f"{content_hash}:{enrichment_type}:{language}:{version}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+```
 
-    def summarize(self, chunk, config):
-        return Summary(
+### 4.3 EnrichmentStrategy protocol
+
+```python
+class EnrichmentStrategy(Protocol):
+    strategy_id: str
+
+    def enrich(self, chunk: Chunk, config: dict) -> Enrichment:
+        """Produce a single enrichment for a chunk."""
+        ...
+```
+
+### 4.4 Strategy implementations
+
+#### `identity` — raw code (always present)
+
+The chunk's own code text, treated as an enrichment. This is always included — it's the baseline that ensures code-to-code similarity search works.
+
+```python
+class IdentityEnrichment:
+    strategy_id = "identity"
+
+    def enrich(self, chunk: Chunk, config: dict) -> Enrichment:
+        return Enrichment(
             chunk_id=chunk.chunk_id,
-            summary_text="",
-            summary_hash="",
+            enrichment_type="identity",
+            field_name="content_vector",
+            text=chunk.content,
+            language="code",
             model_id="none",
-            summary_version="none",
+            enrichment_version="v1",
+            cache_key=compute_enrichment_cache_key(
+                chunk.content_hash, "identity", "code", "v1"),
         )
 ```
 
-#### `llm_summary` — default
+#### `llm_summary` — natural language summary
 
-Send each chunk to an LLM (gpt-4o-mini via Azure OpenAI) with a prompt asking for a functional description.
+The original summarizer, now one enrichment type among many. Sends chunk to an LLM for a 1–3 sentence functional description.
 
-**Prompt template:**
+```python
+class LlmSummaryEnrichment:
+    strategy_id = "llm_summary"
 
+    def enrich(self, chunk: Chunk, config: dict) -> Enrichment:
+        language = config.get("language", "en")
+        prompt_version = config.get("prompt_version", "v1")
+
+        # Check enrichment cache
+        cache_key = compute_enrichment_cache_key(
+            chunk.content_hash, "llm_summary", language, prompt_version)
+        cached = self.db.get_cached_enrichment(cache_key)
+        if cached:
+            self.metrics.enrichment_cache_hits += 1
+            return cached
+
+        summary_text = self._call_llm(chunk, language, config)
+        enrichment = Enrichment(
+            chunk_id=chunk.chunk_id,
+            enrichment_type="llm_summary",
+            field_name=config.get("field_name", f"summary_{language}_vector"),
+            text=summary_text,
+            language=language,
+            model_id=config.get("model_id", "gpt-4o-mini"),
+            enrichment_version=prompt_version,
+            cache_key=cache_key,
+        )
+        self.db.cache_enrichment(cache_key, enrichment)
+        self.metrics.enrichment_cache_misses += 1
+        return enrichment
 ```
-You are a code documentation assistant. Given the following code chunk, write a 1-3 sentence summary describing what this code does, in plain English. Focus on the function's purpose, inputs, outputs, and key behavior. Do not include code syntax in your summary.
+
+The `language` parameter controls the output language of the summary. English summary and Japanese summary are separate enrichments with separate cache keys:
+
+```python
+# Config example: two summaries for the same chunk
+enrichments:
+  - type: "llm_summary"
+    field_name: "summary_vector"
+    language: "en"
+    params:
+      model_id: "gpt-4o-mini"
+      prompt_version: "v1"
+
+  - type: "llm_summary"
+    field_name: "summary_ja_vector"
+    language: "ja"
+    params:
+      model_id: "gpt-4o-mini"
+      prompt_version: "v1"
+```
+
+#### `query_prediction` — HyDE-style
+
+LLM generates 3–5 hypothetical queries a user might type to find this chunk. Each query prediction set is concatenated and embedded as one vector. This is the HyDE (Hypothetical Document Embedding) technique — embed the query-space representation of the code.
+
+```python
+class QueryPredictionEnrichment:
+    strategy_id = "query_prediction"
+
+    PROMPT = """Given the following code chunk, generate 3-5 short search queries that a developer might type to find this code. Return one query per line.
 
 Language: {language}
 File: {file_path}
@@ -527,96 +748,155 @@ File: {file_path}
 {content}
 ```
 
-Summary:
+Queries:"""
+
+    def enrich(self, chunk: Chunk, config: dict) -> Enrichment:
+        prompt_version = config.get("prompt_version", "v1")
+        cache_key = compute_enrichment_cache_key(
+            chunk.content_hash, "query_prediction", "en", prompt_version)
+
+        cached = self.db.get_cached_enrichment(cache_key)
+        if cached:
+            return cached
+
+        queries_text = self._call_llm(chunk, config)
+        return Enrichment(
+            chunk_id=chunk.chunk_id,
+            enrichment_type="query_prediction",
+            field_name="query_vector",
+            text=queries_text,
+            language="en",
+            model_id=config.get("model_id", "gpt-4o-mini"),
+            enrichment_version=prompt_version,
+            cache_key=cache_key,
+        )
 ```
 
-The prompt is versioned. The version string is part of the cache key, so changing the prompt invalidates cached summaries and forces re-generation.
+#### `docstring_extract` — zero-cost
 
-#### `llm_summary_with_context` — richer summaries
+Extract existing docstrings or leading comments from the chunk. If none exist, returns an empty enrichment (skipped during embedding). Zero LLM calls for well-documented code.
 
-Same as `llm_summary` but includes additional context in the prompt:
+#### `none` — skip enrichments entirely
 
-```
-...
-Parent scope: {parent_scope}
-Imports: {imports}
-...
-```
+Returns only the `identity` enrichment. The embedder embeds raw code only. This is the **cheap baseline** for pipeline testing — proves the pipeline end-to-end without LLM costs.
 
-Higher quality summaries because the LLM sees the class name and available libraries. Higher cost because of the extra input tokens.
+### 4.5 EnrichmentPipeline orchestrator
 
-#### `docstring_extract` — lowest cost
-
-Extract existing docstrings or leading comments from the chunk. If none exist, fall back to `llm_summary`.
+The `EnrichmentPipeline` runs all configured enrichment strategies for a single chunk and returns the combined list:
 
 ```python
-def extract_docstring(chunk: Chunk) -> str | None:
-    """Extract docstring from the first node in the chunk, if present."""
-    # Python: look for expression_statement > string at function body start
-    # JS/TS: look for comment nodes before function declaration
-    # Java: look for block_comment (javadoc) before method
-    ...
+class EnrichmentPipeline:
+    def __init__(self, configs: list[EnrichmentConfig]):
+        self.strategies: list[tuple[EnrichmentStrategy, dict]] = []
+        for cfg in configs:
+            strategy_cls = ENRICHMENT_REGISTRY[cfg.enrichment_type]
+            self.strategies.append((strategy_cls(cfg.params), cfg.params))
+
+    def enrich(self, chunk: Chunk) -> list[Enrichment]:
+        enrichments = []
+        for strategy, config in self.strategies:
+            if config.get("enabled", True):
+                enrichment = strategy.enrich(chunk, config)
+                enrichments.append(enrichment)
+        return enrichments
+
+ENRICHMENT_REGISTRY: dict[str, type[EnrichmentStrategy]] = {
+    "identity": IdentityEnrichment,
+    "llm_summary": LlmSummaryEnrichment,
+    "query_prediction": QueryPredictionEnrichment,
+    "docstring_extract": DocstringExtractEnrichment,
+    "none": NoneEnrichment,
+}
 ```
 
-This is the cheapest strategy that produces meaningful summaries — zero LLM calls for well-documented code.
+### 4.6 Enrichment cache
 
-### 4.4 Caching
-
-Summaries are cached in PostgreSQL's `summary_cache` table:
+Enrichments are cached in the `enrichment_cache` table (replaces the old `summary_cache`):
 
 ```
-summary_cache
-  content_hash       TEXT NOT NULL        -- SHA256 of chunk content
-  prompt_version     TEXT NOT NULL        -- version of the prompt template
-  summary_text       TEXT NOT NULL
+enrichment_cache
+  cache_key          TEXT PRIMARY KEY     -- SHA256(content_hash + type + language + version)
+  enrichment_type    TEXT NOT NULL
+  language           TEXT NOT NULL
+  text               TEXT NOT NULL
   model_id           TEXT NOT NULL
+  enrichment_version TEXT NOT NULL
   created_at         TIMESTAMPTZ DEFAULT now()
-  PRIMARY KEY (content_hash, prompt_version)
 ```
 
-**Cache lookup before LLM call:**
+The cache key includes the enrichment type and language, so changing from English-only to English+Japanese summaries only generates the new Japanese enrichments — the English ones are already cached.
 
-```python
-def summarize_with_cache(self, chunk: Chunk, config: dict) -> Summary:
-    prompt_version = config.get("prompt_version", "v1")
-    cached = self.db.get_cached_summary(chunk.content_hash, prompt_version)
-    if cached:
-        self.metrics.summary_cache_hits += 1
-        return cached
-
-    summary = self._call_llm(chunk, config)
-    self.db.cache_summary(chunk.content_hash, prompt_version, summary)
-    self.metrics.summary_cache_misses += 1
-    return summary
-```
-
-The cache key is `(content_hash, prompt_version)`. This means:
-- Same code chunk + same prompt → cache hit. No LLM call.
-- Same code chunk + different prompt version → cache miss. Re-summarize.
-- Different code chunk → cache miss. Summarize and cache.
-
-### 4.5 Cost estimation
+### 4.7 Cost estimation
 
 Using gpt-4o-mini as of mid-2026:
 - Input: ~$0.15 per 1M tokens
 - Output: ~$0.60 per 1M tokens
 
-Per chunk (average 500 input tokens, 150 output tokens):
-- Cost per chunk: ~$0.000165
+Per chunk per enrichment (average 500 input tokens, 150 output tokens):
+- Cost per enrichment: ~$0.000165
 
-For a medium codebase (~50K chunks):
-- Full summarization: ~$8.25
-- Incremental run (5% changed): ~$0.41
+For a medium codebase (~50K chunks) with 2 enrichments per chunk (summary_en + query_prediction):
+- Full enrichment: ~$16.50
+- Incremental run (5% changed): ~$0.83
 
-For a large codebase (~500K chunks):
-- Full summarization: ~$82.50
-- Incremental run (1% changed): ~$0.83
+The `identity` enrichment is free (no LLM call). The `docstring_extract` enrichment is free. Only LLM-based enrichments incur cost, and the cache ensures you never pay twice for the same enrichment.
 
-The `none` strategy costs $0. Use it to test the pipeline before committing to summarization costs.
+### 4.8 YAML config for enrichments
 
-### 4.6 Batch optimization (future)
+```yaml
+enrichments:
+  # Always include identity (raw code) — this is the baseline
+  - type: "identity"
+    field_name: "content_vector"
+    language: "code"
 
-For the MVP, we call the LLM per-chunk (sequential). Batch optimization options for later:
+  # English summary
+  - type: "llm_summary"
+    field_name: "summary_vector"
+    language: "en"
+    params:
+      model_id: "gpt-4o-mini"
+      prompt_version: "v1"
+
+  # Japanese summary (optional)
+  - type: "llm_summary"
+    field_name: "summary_ja_vector"
+    language: "ja"
+    params:
+      model_id: "gpt-4o-mini"
+      prompt_version: "v1"
+
+  # HyDE query predictions (optional)
+  - type: "query_prediction"
+    field_name: "query_vector"
+    language: "en"
+    params:
+      model_id: "gpt-4o-mini"
+      prompt_version: "v1"
+      num_queries: 5
+```
+
+The field names in the enrichment config drive the vector fields in the index schema. Kane's retrieval pipeline can target any subset of these fields for multi-vector RRF.
+
+### 4.9 Vector field sizing
+
+The enrichment model directly controls index storage. Each enabled enrichment adds a vector field per chunk, and vector fields dominate document size. Plan capacity based on your enrichment configuration.
+
+| Configuration | Fields per chunk | Bytes per chunk | Max chunks (Basic 2GB) | Max chunks (Standard 25GB) |
+|---|---|---|---|---|
+| code_only (identity only) | 1 vector | ~6KB | ~330K | ~4.1M |
+| code + en_summary | 2 vectors | ~12KB | ~165K | ~2M |
+| code + en_summary + ja_summary | 3 vectors | ~18KB | ~110K | ~1.4M |
+| code + en_summary + ja_summary + query_predictions | 4 vectors | ~24KB | ~83K | ~1M |
+| all enrichments × 2 languages | 6+ vectors | ~36KB+ | ~55K | ~690K |
+
+> **Note:** Vector sizes assume 1536-dimension float32 vectors (~6KB each). 3072-dimension vectors (e.g., `text-embedding-3-large` at full dimensions) double all sizes above.
+
+Choose enrichments based on what you're measuring. Enable all for maximum retrieval quality experiments; enable fewer for cost/capacity optimization. Most experiments need only code + one summary language.
+
+### 4.10 Batch optimization (future)
+
+For the MVP, we call the LLM per-chunk per-enrichment (sequential). Batch optimization options for later:
 - **Batch API:** gpt-4o-mini supports batch mode with 50% discount but 24-hour turnaround. Not suitable for interactive indexing.
 - **Concurrent requests:** Use `asyncio.gather` with rate limiting to parallelize LLM calls. Post-MVP.
 
@@ -732,21 +1012,36 @@ def embed_batch_with_cache(self, items: list[tuple[str, str]]) -> list[list[floa
     return results
 ```
 
-### 5.5 Embed target modes
+### 5.5 Embed target modes (Updated 2026-05-15)
 
-The `embed_target` config controls what text gets embedded:
+With the multi-enrichment model, the old `embed_target` config (`code_only`, `summary_only`, `both`) is replaced by the enrichment config itself. Each enrichment produces text that gets independently embedded. The embedder no longer decides *what* to embed — it just embeds whatever text the enrichment pipeline gives it.
 
-| Mode | Embed text | Use case |
-|------|-----------|----------|
-| `code_only` | `chunk.content` | Baseline — code only |
-| `summary_only` | `summary.summary_text` | Tests pure NL embedding |
-| `both` | `chunk.content + "\n\n" + summary.summary_text` | Default — concat code and summary |
+The `embed_target` field is now deprecated in favor of the `enrichments` list in the pipeline config. For backward compatibility:
 
-When `embed_target` is `both`, we compute two vectors:
-- `content_vector`: embedding of the raw code
-- `summary_vector`: embedding of the summary text
+| Legacy `embed_target` | Equivalent enrichment config |
+|---|---|
+| `code_only` | `[{type: "identity", field_name: "content_vector"}]` |
+| `summary_only` | `[{type: "llm_summary", field_name: "summary_vector"}]` |
+| `both` | `[{type: "identity", field_name: "content_vector"}, {type: "llm_summary", field_name: "summary_vector"}]` |
 
-These go into separate vector fields in Azure AI Search, enabling Kane's multi-vector RRF strategy.
+The embedder's job simplifies to: given text and a cache key, return a vector.
+
+```python
+def embed_single(self, text: str, cache_key: str) -> list[float]:
+    cached = self.db.get_cached_embedding(cache_key, self.model_id)
+    if cached:
+        self.metrics.embedding_cache_hits += 1
+        self.last_was_cached = True
+        return cached
+
+    vector = self._call_api([text])[0]
+    self.db.cache_embedding(cache_key, self.model_id, vector)
+    self.metrics.embedding_cache_misses += 1
+    self.last_was_cached = False
+    return vector
+```
+
+Note the cache key is now the enrichment's `cache_key` (which includes enrichment type, language, and version) rather than the raw `content_hash`. This means embedding cache entries are scoped per enrichment — changing your summary prompt only re-embeds summaries, not code vectors.
 
 ### 5.6 Embedding cache table
 
@@ -809,15 +1104,14 @@ All writes use `merge_or_upload` — this is an idempotent upsert:
 - If it doesn't exist, create it.
 
 ```python
-def add(self, chunk: Chunk, summary: Summary, content_vector: list[float],
-        summary_vector: list[float] | None = None):
+def add(self, chunk: Chunk, enrichments: list[Enrichment],
+        vectors: dict[str, list[float]]):
     doc = {
         "id": chunk.chunk_id,
         "repo_id": chunk.repo_id,
         "file_path": chunk.file_path,
         "language": chunk.language,
         "content": chunk.content,
-        "summary": summary.summary_text,
         "start_line": chunk.start_line,
         "end_line": chunk.end_line,
         "token_count": chunk.token_count,
@@ -827,10 +1121,22 @@ def add(self, chunk: Chunk, summary: Summary, content_vector: list[float],
         "content_hash": chunk.content_hash,
         "commit_sha": chunk.commit_sha,
         "embedding_model": self.model_id,
-        "content_vector": content_vector,
-        "summary_vector": summary_vector,
         "indexed_at": datetime.utcnow().isoformat(),
     }
+
+    # Store enrichment texts as document fields (for display / BM25)
+    for enrichment in enrichments:
+        if enrichment.enrichment_type == "llm_summary":
+            # Use language-specific field: "summary", "summary_ja", etc.
+            field_key = "summary" if enrichment.language == "en" else f"summary_{enrichment.language}"
+            doc[field_key] = enrichment.text
+        elif enrichment.enrichment_type == "query_prediction":
+            doc["query_predictions"] = enrichment.text
+
+    # Store vectors in their enrichment-driven field names
+    for field_name, vector in vectors.items():
+        doc[field_name] = vector
+
     self.batch.append(doc)
 
     if len(self.batch) >= self.batch_size:
@@ -894,7 +1200,9 @@ Key fields for the ingestion pipeline to populate:
 | `file_path` | String | `chunk.file_path` |
 | `language` | String | `chunk.language` |
 | `content` | String | `chunk.content` |
-| `summary` | String | `summary.summary_text` |
+| `summary` | String | Enrichment text (type=`llm_summary`, lang=`en`) |
+| `summary_ja` | String | Enrichment text (type=`llm_summary`, lang=`ja`) — optional |
+| `query_predictions` | String | Enrichment text (type=`query_prediction`) — optional |
 | `start_line` | Int32 | `chunk.start_line` |
 | `end_line` | Int32 | `chunk.end_line` |
 | `token_count` | Int32 | `chunk.token_count` |
@@ -904,9 +1212,13 @@ Key fields for the ingestion pipeline to populate:
 | `content_hash` | String | `chunk.content_hash` |
 | `commit_sha` | String | `changeset.commit_sha` |
 | `embedding_model` | String | `config.embedder.model_id` |
-| `content_vector` | Collection(Single) | Embedder output for code |
-| `summary_vector` | Collection(Single) | Embedder output for summary (nullable) |
+| `content_vector` | Collection(Single) | Embedder output for identity enrichment |
+| `summary_vector` | Collection(Single) | Embedder output for summary enrichment (nullable) |
+| `summary_ja_vector` | Collection(Single) | Embedder output for Japanese summary (nullable) |
+| `query_vector` | Collection(Single) | Embedder output for query predictions (nullable) |
 | `indexed_at` | DateTimeOffset | Current time at write |
+
+Vector field names are driven by the enrichment config's `field_name`, not hardcoded. The fields above are the expected defaults. If a new enrichment type is added (e.g., `summary_ko_vector` for Korean), it gets a new vector field — no code changes needed in the writer, only a schema update in the index.
 
 ---
 
@@ -937,7 +1249,7 @@ This is the core engineering challenge. The goal: after the initial full index, 
 When a file is modified, the new chunks may partially overlap with the old chunks. The content hash determines what to reuse:
 
 ```python
-def process_modified_file(file_change: FileChange, chunker, summarizer, embedder, writer):
+def process_modified_file(file_change: FileChange, chunker, enricher, embedder, writer):
     # Delete old chunks from the index
     writer.delete_by_file(file_change.repo_id, file_change.file_path)
 
@@ -945,13 +1257,16 @@ def process_modified_file(file_change: FileChange, chunker, summarizer, embedder
     new_chunks = chunker.chunk(file_change.file_path, file_change.content, file_change.language)
 
     for chunk in new_chunks:
-        # Summarizer checks summary_cache by content_hash — cache hit if text unchanged
-        summary = summarizer.summarize(chunk)
+        # Enricher checks enrichment_cache per enrichment type — cache hit if text unchanged
+        enrichments = enricher.enrich(chunk)
 
-        # Embedder checks chunk_cache by content_hash — cache hit if text unchanged
-        vector = embedder.embed_single(build_embed_text(chunk, summary), chunk.content_hash)
+        # Embedder checks chunk_cache per enrichment cache_key — cache hit if text unchanged
+        vectors = {
+            e.field_name: embedder.embed_single(e.text, e.cache_key)
+            for e in enrichments
+        }
 
-        writer.add(chunk, summary, vector)
+        writer.add(chunk, enrichments, vectors)
 ```
 
 The key insight: even though we delete all old chunks from the index for a modified file (because chunk boundaries may shift), we **don't lose** the embeddings or summaries. Those are cached by `content_hash` in PostgreSQL. If the same text appears in the re-chunked output, the cache handles it.
@@ -961,7 +1276,7 @@ The key insight: even though we delete all old chunks from the index for a modif
 All index writes use `merge_or_upload`. Running the same indexing operation twice produces the same result. This means:
 - Interrupted runs can be safely re-run.
 - No need for transaction management or rollback logic.
-- The `chunk_id` (deterministic SHA-256) ensures the same chunk always gets the same ID.
+- The `chunk_id` (`SHA256(repo_id + file_path + content_hash + start_line)`) is deterministic and **stable across re-indexing**. Adding a function above a chunk doesn't change the chunk's ID as long as its content and start line remain the same. This stability matters because eval judgments are keyed by `chunk_id` — an unstable ID orphans previously graded results. If a function moves to a different line, it gets a new ID, but the embedding cache (keyed by `content_hash`) still avoids re-embedding.
 
 ### 7.4 Edge case handling
 
@@ -1003,13 +1318,13 @@ class EmbeddingMetrics:
 
 **Target:** >90% cache hit rate on incremental runs. On a full re-index of an unchanged repo, 100% cache hits (everything already cached from the first run).
 
-### 8.2 Summary cache hit rate
+### 8.2 Enrichment cache hit rate
 
 Same tracking as embeddings:
 
 ```python
 @dataclass
-class SummaryMetrics:
+class EnrichmentMetrics:
     cache_hits: int = 0
     cache_misses: int = 0
     llm_calls: int = 0
@@ -1034,15 +1349,15 @@ Each `IndexingRun` logs:
 | Metric | Source |
 |--------|--------|
 | `embedding_api_calls` | Embedder metrics |
-| `embedding_tokens_consumed` | Sum of token counts for uncached chunks |
+| `embedding_tokens_consumed` | Sum of token counts for uncached embeddings |
 | `embedding_cost_estimate` | `tokens * price_per_token` for the configured model |
-| `summary_llm_calls` | Summarizer metrics |
-| `summary_input_tokens` | Sum of input token counts |
-| `summary_output_tokens` | Sum of output token counts |
-| `summary_cost_estimate` | `(input_tokens * input_price + output_tokens * output_price)` |
-| `total_cost_estimate` | `embedding_cost + summary_cost` |
+| `enrichment_llm_calls` | Enrichment metrics |
+| `enrichment_input_tokens` | Sum of input token counts |
+| `enrichment_output_tokens` | Sum of output token counts |
+| `enrichment_cost_estimate` | `(input_tokens * input_price + output_tokens * output_price)` |
+| `total_cost_estimate` | `embedding_cost + enrichment_cost` |
 | `embedding_cache_hit_rate` | Embedder metrics |
-| `summary_cache_hit_rate` | Summarizer metrics |
+| `enrichment_cache_hit_rate` | Enrichment metrics |
 
 These metrics are written to the `indexing_runs` table and to structured JSON log output for every run.
 
@@ -1143,7 +1458,7 @@ The pipeline must support an interactive/visual mode where the web UI shows each
 │  └──────────┘   └──────────┘   └──────────┘   └──────────┘   └──────┘│
 │                                                                        │
 │  Strategy selectors:                                                   │
-│  Chunker: [tree_sitter_function ▼]  Summarizer: [llm_summary ▼]      │
+│  Chunker: [tree_sitter_function ▼]  Enrichments: [identity + llm_summary ▼]│
 │  Embedder: [voyage_3_5 ▼]          Index Target: [sqlite ▼]          │
 │                                                                        │
 │  Live stats: 42 files | 1,230 chunks | 980 embeddings (82% cached)   │
@@ -1197,8 +1512,9 @@ async def run_pipeline_from_ui(config: PipelineConfigRequest) -> StreamingRespon
 class PipelineConfigRequest:
     repos: list[RepoConfig]
     sync: SyncConfig
-    chunker: ChunkerConfig        # strategy + params
-    summarizer: SummarizerConfig   # strategy + params
+    tokenizer: TokenizerConfig     # tokenizer strategy + params
+    chunker: ChunkerConfig         # strategy + params
+    enrichments: list[EnrichmentConfig]  # 1:N enrichment strategies
     embedder: EmbedderConfig       # model_id + params
     index: IndexConfig             # target ("azure_ai_search" | "sqlite") + params
 
@@ -1223,9 +1539,13 @@ def list_strategies() -> dict:
             {"strategy_id": sid, "config_schema": get_config_schema(cls)}
             for sid, cls in CHUNKER_REGISTRY.items()
         ],
-        "summarizer": [
+        "enrichment": [
             {"strategy_id": sid, "config_schema": get_config_schema(cls)}
-            for sid, cls in SUMMARIZER_REGISTRY.items()
+            for sid, cls in ENRICHMENT_REGISTRY.items()
+        ],
+        "tokenizer": [
+            {"strategy_id": sid, "config_schema": get_config_schema(cls)}
+            for sid, cls in TOKENIZER_REGISTRY.items()
         ],
         "embedder": [
             {"strategy_id": sid, "config_schema": get_config_schema(cls)}
@@ -1259,7 +1579,7 @@ class PipelineEvent:
 @dataclass
 class StageStarted(PipelineEvent):
     event_type: str = "stage_started"
-    stage: str = ""             # "repo_sync" | "chunking" | "summarizing" | "embedding" | "index_write"
+    stage: str = ""             # "repo_sync" | "chunking" | "enriching" | "embedding" | "index_write"
     repo_id: str = ""
 
 @dataclass
@@ -1295,11 +1615,19 @@ class ChunkCreated(PipelineEvent):
 class EmbeddingComputed(PipelineEvent):
     event_type: str = "embedding_computed"
     chunk_id: str = ""
+    field_name: str = ""        # which vector field was computed
 
 @dataclass
 class EmbeddingCached(PipelineEvent):
     event_type: str = "embedding_cached"
     chunk_id: str = ""
+    field_name: str = ""        # which vector field was cached
+
+@dataclass
+class EnrichmentCompleted(PipelineEvent):
+    event_type: str = "enrichment_completed"
+    chunk_id: str = ""
+    enrichment_count: int = 0   # number of enrichments produced for this chunk
 
 @dataclass
 class ErrorEvent(PipelineEvent):
@@ -1396,10 +1724,14 @@ run_pipeline(config, event_sink=sink)
   │     │
   │     ├── for each chunk:
   │     │     ├── emit(ChunkCreated(chunk_id))
-  │     │     ├── summarizer.summarize()
-  │     │     ├── embedder.embed()
-  │     │     ├── emit(EmbeddingComputed(chunk_id))  OR  emit(EmbeddingCached(chunk_id))
-  │     │     │     └── UI: embedding counter increments, cache hit counter increments
+  │     │     ├── enricher.enrich() → enrichments
+  │     │     ├── emit(EnrichmentCompleted(chunk_id, len(enrichments)))
+  │     │     │     └── UI: enrichment counter increments
+  │     │     ├── for each enrichment:
+  │     │     │     ├── embedder.embed()
+  │     │     │     ├── emit(EmbeddingComputed(chunk_id, field_name))
+  │     │     │     │   OR  emit(EmbeddingCached(chunk_id, field_name))
+  │     │     │     │     └── UI: embedding counter increments, cache hit counter increments
   │     │     └── writer.add()
   │     │
   │     └── emit(StageProgress("chunking", files_done, files_total))
@@ -1426,8 +1758,8 @@ class IndexWriterStrategy(Protocol):
     """Base protocol for all index writer implementations."""
     target_id: str
 
-    def add(self, chunk: Chunk, summary: Summary, content_vector: list[float],
-            summary_vector: list[float] | None = None) -> None: ...
+    def add(self, chunk: Chunk, enrichments: list[Enrichment],
+            vectors: dict[str, list[float]]) -> None: ...
 
     def delete_by_file(self, repo_id: str, file_path: str) -> None: ...
 
@@ -1463,14 +1795,15 @@ class SQLiteIndexWriter:
         self.batch_size = config.get("batch_size", 500)
         self._metrics = IndexWriterMetrics()
 
-    def add(self, chunk, summary, content_vector, summary_vector=None):
+    def add(self, chunk, enrichments, vectors):
         doc = {
             "id": chunk.chunk_id,
             "repo_id": chunk.repo_id,
             "file_path": chunk.file_path,
             "language": chunk.language,
             "content": chunk.content,
-            "summary": summary.summary_text,
+            "summary": next((e.text for e in enrichments
+                             if e.enrichment_type == "llm_summary" and e.language == "en"), ""),
             "start_line": chunk.start_line,
             "end_line": chunk.end_line,
             "token_count": chunk.token_count,
@@ -1479,8 +1812,8 @@ class SQLiteIndexWriter:
             "imports": json.dumps(chunk.metadata.imports),
             "content_hash": chunk.content_hash,
             "commit_sha": chunk.commit_sha,
-            "content_vector": self._serialize_vector(content_vector),
-            "summary_vector": self._serialize_vector(summary_vector) if summary_vector else None,
+            "content_vector": self._serialize_vector(vectors.get("content_vector")),
+            "summary_vector": self._serialize_vector(vectors.get("summary_vector")),
             "indexed_at": datetime.utcnow().isoformat(),
         }
         self.batch.append(doc)
@@ -1567,11 +1900,11 @@ class MetadataStore(Protocol):
     def get_repo(self, repo_id: str) -> RepoRecord | None: ...
     def upsert_repo(self, repo: RepoRecord) -> None: ...
 
-    def get_cached_embedding(self, content_hash: str, model_id: str) -> list[float] | None: ...
-    def cache_embedding(self, content_hash: str, model_id: str, vector: list[float]) -> None: ...
+    def get_cached_embedding(self, cache_key: str, model_id: str) -> list[float] | None: ...
+    def cache_embedding(self, cache_key: str, model_id: str, vector: list[float]) -> None: ...
 
-    def get_cached_summary(self, content_hash: str, prompt_version: str) -> Summary | None: ...
-    def cache_summary(self, content_hash: str, prompt_version: str, summary: Summary) -> None: ...
+    def get_cached_enrichment(self, cache_key: str) -> Enrichment | None: ...
+    def cache_enrichment(self, cache_key: str, enrichment: Enrichment) -> None: ...
 
     def start_indexing_run(self, config: PipelineConfig) -> IndexingRun: ...
     def complete_indexing_run(self, run: IndexingRun) -> None: ...
@@ -1607,14 +1940,15 @@ CREATE TABLE IF NOT EXISTS chunk_cache (
     PRIMARY KEY (content_hash, embedding_model)
 );
 
--- Summary cache (same semantics as PostgreSQL summary_cache)
-CREATE TABLE IF NOT EXISTS summary_cache (
-    content_hash    TEXT NOT NULL,
-    prompt_version  TEXT NOT NULL,
-    summary_text    TEXT NOT NULL,
-    model_id        TEXT NOT NULL,
-    created_at      TEXT DEFAULT (datetime('now')),
-    PRIMARY KEY (content_hash, prompt_version)
+-- Enrichment cache (replaces old summary_cache — supports 1:N enrichments per chunk)
+CREATE TABLE IF NOT EXISTS enrichment_cache (
+    cache_key        TEXT PRIMARY KEY,   -- SHA256(content_hash + type + language + version)
+    enrichment_type  TEXT NOT NULL,
+    language         TEXT NOT NULL,
+    text             TEXT NOT NULL,
+    model_id         TEXT NOT NULL,
+    enrichment_version TEXT NOT NULL,
+    created_at       TEXT DEFAULT (datetime('now'))
 );
 
 -- Indexing run history
@@ -1767,6 +2101,9 @@ index:
   target: "sqlite"
   db_path: "./data/codesearch.db"   # same file (or separate if preferred)
 
+tokenizer:
+  strategy: "tiktoken_cl100k"       # matches OpenAI embedding models
+
 # Embedding still needs an API key (OpenAI, Voyage, etc.)
 # but no Azure Search, no PostgreSQL
 embedder:
@@ -1775,11 +2112,12 @@ embedder:
   api_key_env: "OPENAI_API_KEY"
   dimensions: 1536
   batch_size: 100
-  embed_target: "code_only"
 
-# Summarizer can use "none" for fully free local mode
-summarizer:
-  strategy: "none"
+# Enrichments — identity only for fully free local mode
+enrichments:
+  - type: "identity"
+    field_name: "content_vector"
+    language: "code"
 ```
 
 ### 14.6 Local vs Azure feature comparison
