@@ -111,7 +111,9 @@ $filter=<optional OData filter>
 | `summary` | 1.5 | NL summaries bridge the vocabulary gap; boost them for conceptual queries |
 | `file_path` | 2.0 | Path matches are high-signal for navigational queries |
 
-These weights are initial estimates. The eval harness will measure impact and we'll tune from there.
+These weights are **initial hypotheses to validate in Phase 2 eval**, not tuned values. We picked them based on intuition about signal strength — path matches are high-confidence for navigational queries, summaries bridge the vocabulary gap for conceptual queries, content is the baseline.
+
+**Planned experiment (Phase 2, comparison #10):** Sweep `file_path` weight across `{1.0, 1.5, 2.0, 3.0}` while holding `content=1.0` and `summary=1.5` fixed. Measure MRR and NDCG@10 per query type. If `file_path` weight matters, extend the sweep to `summary` weight. This is cheap to run — same index, different scoring profile at query time — so we should test rather than guess. On the SQLite backend, FTS5 `bm25()` column weights are set per query, making the sweep trivial.
 
 **Scoring profile definition:**
 ```json
@@ -592,17 +594,122 @@ Queries where A wins (top 5 by MRR delta):
 
 ### 3.6 Bootstrapping the Initial Eval Dataset
 
-This is the chicken-and-egg problem: we need an eval dataset to measure quality, but we need some retrieval capability to build the dataset efficiently. Here's the plan:
+This is the chicken-and-egg problem: we need an eval dataset to measure quality, but we need some retrieval capability to build the dataset efficiently. The eval dataset is the highest-risk dependency on the roadmap — everything gates on it. Here's the concrete plan.
 
-**Phase 1: Manual construction (Week 1, target: 100+ queries)**
+#### 3.6.1 Target Repos for Eval
 
-1. **Select starter repos.** Use 2–3 of the target repos (e.g., Flask, Requests, Express). I need to deeply understand these codebases.
-2. **Read the code.** Clone the repos, explore the structure, understand the key modules.
-3. **Write queries by category:**
-   - **Conceptual (40–50 queries):** Read a function, write a natural language description of what it does without using the function name. E.g., read `flask/sessions.py:SecureCookieSessionInterface.open_session()` → write query "how does Flask deserialize session data from cookies."
-   - **Navigational (30–35 queries):** Pick identifiable functions, classes, or files. Write queries that a developer would use to find them. Mix exact names ("SecureCookieSessionInterface") and partial descriptions ("Flask session interface").
-   - **Dependency (15–25 queries):** Look at import graphs. Write queries like "files that import werkzeug.security" or "what calls `check_password_hash`."
-4. **Assign relevance judgments.** For each query, manually identify all relevant chunks in the codebase and assign relevance scores (0–3). For navigational queries, there's usually one highly relevant result. For conceptual queries, there may be 3–5 relevant chunks.
+We index 1–3 well-known open source repos with diverse code patterns. Selection criteria: popular enough that the team knows them, varied in structure (web framework, HTTP library, CLI tool), Python-first since our chunker and analyzers start there.
+
+| Repo | Why | Diversity |
+|------|-----|-----------|
+| **pallets/flask** | Well-structured web framework. Clear module boundaries, decorators, middleware patterns, session handling. Rich README and issue history for query inspiration. | OOP + decorators, medium codebase |
+| **psf/requests** | Clean HTTP library. Small enough to know thoroughly, widely imported, good dependency query targets. | Functional style, adapter pattern, small codebase |
+| **pallets/click** | CLI framework. Different domain from web — tests generalization. Decorators, parameter types, help text generation. | Decorator-heavy, nested groups, medium codebase |
+
+Flask is the primary eval repo (indexed first, most queries). Requests and Click add breadth. All three are pure Python, well-documented, and have extensive issue/discussion history to mine for realistic queries.
+
+#### 3.6.2 Query Generation Approach
+
+We generate ~100 queries using two complementary methods, ensuring neither method biases the dataset toward keyword-friendly or embedding-friendly queries.
+
+**Method 1: Manual curation (~40 queries)**
+
+Mine queries from real developer information needs:
+- **From READMEs and tutorials:** Read the Flask tutorial, note questions a developer would ask while following it. E.g., "how does Flask handle request context" from the Application Context docs.
+- **From GitHub issues:** Scan recent issues for questions developers actually asked. E.g., issue "How do I access the request body?" → query "access request body in Flask."
+- **From common developer tasks:** Think about what a new contributor would search for: "error handling middleware," "how to register a blueprint," "database connection teardown."
+- **Navigational from code exploration:** Browse the repo, pick functions/classes, write how a developer would search for them without knowing the exact name.
+
+**Method 2: LLM-assisted generation (~40 queries)**
+
+Feed an LLM sample code chunks and ask it to generate realistic search queries:
+
+```
+Given this code chunk from Flask's sessions.py:
+
+class SecureCookieSessionInterface(SessionInterface):
+    def open_session(self, app, request):
+        s = self.get_signing_serializer(app)
+        ...
+
+Generate 3 realistic search queries a developer might use to find this code:
+1. A conceptual query (what does it do?)
+2. A navigational query (find this specific thing)
+3. A dependency query (what uses/imports this?)
+```
+
+This scales well — run it over 30–40 diverse chunks and curate the output. Discard queries that are too specific to the chunk text (those are just keyword extraction, not realistic queries) or too vague to have a clear relevant result.
+
+**Remaining ~20 queries:** Fill gaps in category coverage after the first 80 queries are written. Check the distribution and add queries to underrepresented categories.
+
+**Category coverage targets:**
+
+| Category | Target Count | Target % |
+|----------|-------------|----------|
+| Conceptual | 40–50 | 40–50% |
+| Navigational | 30–35 | 30–35% |
+| Dependency | 15–25 | 15–25% |
+
+#### 3.6.3 Relevance Grading Process
+
+**Who grades:**
+- The person who writes a query does NOT grade it — they're biased toward their own mental model of the answer.
+- At least **2 graders per query**. For the initial dataset, Kane + one other team member (Drew or another engineer familiar with the repos).
+- Grading scale is the same 0–3 defined in Section 3.1.
+
+**Grading workflow:**
+1. Grader receives: query text, query category, repo name, and the full list of indexed chunks for that repo.
+2. Grader searches the codebase (using grep, IDE search, or manual browsing — NOT the search system, to avoid circular bias).
+3. For each chunk they find relevant, assign a relevance score (0–3).
+4. Record in the dataset with attribution.
+
+**Resolving disagreements:**
+- If two graders disagree by 1 point (e.g., one says 2, other says 3), take the average rounded down. This is conservative — we'd rather undercount relevance than overcount.
+- If graders disagree by 2+ points (e.g., one says 1, other says 3), they discuss and resolve. If still no agreement, a third grader breaks the tie.
+- Track disagreement rate. If it exceeds 20% of queries, the grading guidelines need clarification.
+
+#### 3.6.4 Dataset Schema
+
+Each record in `eval/dataset.json` follows this schema:
+
+```json
+{
+  "query_id": "q001",
+  "query_text": "how does Flask deserialize session data from cookies",
+  "category": "conceptual",
+  "repo_id": "flask",
+  "judgments": [
+    {
+      "chunk_id": "flask-sessions-opencookie-abc123",
+      "relevance_score": 3,
+      "grader": "kane",
+      "notes": "Direct implementation of session deserialization"
+    },
+    {
+      "chunk_id": "flask-sessions-interface-def456",
+      "relevance_score": 2,
+      "grader": "drew",
+      "notes": "Base class interface, relevant context"
+    }
+  ]
+}
+```
+
+**Required fields per query:** `query_id`, `query_text`, `category` (conceptual|navigational|dependency), `repo_id`.
+**Required fields per judgment:** `chunk_id`, `relevance_score` (0–3), `grader`, `notes` (brief rationale — keeps graders honest and helps debug disagreements later).
+
+#### 3.6.5 Bootstrap Timeline
+
+| Milestone | When | What |
+|-----------|------|------|
+| Target repos selected, cloned, explored | Week 1 Day 1–2 | Flask + Requests minimum |
+| 50 queries drafted (manual + LLM) | Week 1 Day 3–4 | Enough to start baseline eval runs |
+| 50 queries graded (2 graders each) | Week 1 Day 5 | Minimum viable eval dataset |
+| 100+ queries drafted and graded | End of Week 2 | Full Phase 1 eval dataset |
+| Dataset grows via query UI feedback | Weeks 6–8 | Virtuous cycle: usage → judgments → better eval |
+| Adversarial expansion | Week 8 | Target failure modes from eval runs |
+
+The 50-query milestone at end of Week 1 is the hard gate. Below that, metric variance is too high for meaningful A/B comparison. 100+ queries by Week 2 is the target for Phase 1 strategy comparisons.
 
 **Phase 2: Expand via the query UI (Weeks 6–8)**
 
@@ -632,6 +739,64 @@ Specifically target queries where the system performs poorly:
 - Periodically export judgments to `eval/dataset.json`.
 
 **Inter-annotator agreement:** With one primary judge (me), we don't need formal IAA metrics. But if multiple team members judge, we should check agreement on a shared subset. Simple percent agreement is sufficient for the MVP — kappa or alpha are overkill at 100 queries.
+
+### 3.8 Query Latency Observability
+
+We don't have a latency budget yet — no one has defined what "fast enough" means for this system. But we need the instrumentation in place now so we have baseline data when that conversation happens.
+
+#### 3.8.1 Latency Breakdown Fields
+
+Every query result (from the eval harness, CLI, or API) must report these timing fields:
+
+| Field | What It Measures |
+|-------|------------------|
+| `embed_ms` | Time to embed the query text into a vector (embedding API call) |
+| `retrieve_ms` | Time for BM25 + vector retrieval + RRF fusion (Azure round-trip or SQLite queries) |
+| `rerank_ms` | Time for reranking stage (0 if `passthrough`) |
+| `total_ms` | Wall-clock end-to-end from query receipt to result assembly |
+
+These are already defined in the `SearchResult` dataclass (Section 1.8). The requirement here is that they are **always populated, never null** — even in eval runs where we're focused on quality metrics. Latency data collected during eval runs is free instrumentation.
+
+#### 3.8.2 Baseline Capture
+
+During Phase 1–2 eval runs, we log latency percentiles per strategy combination in `eval_runs` metadata:
+
+```json
+{
+  "run_id": "eval-run-042",
+  "strategy": "sqlite_hybrid_rrf + cross_encoder",
+  "latency": {
+    "embed_ms":    { "p50": 12, "p95": 28, "p99": 45 },
+    "retrieve_ms": { "p50": 6,  "p95": 15, "p99": 22 },
+    "rerank_ms":   { "p50": 180, "p95": 310, "p99": 420 },
+    "total_ms":    { "p50": 205, "p95": 360, "p99": 490 }
+  }
+}
+```
+
+This gives us a latency profile per strategy combo. When Drew or the team sets a latency target, we can immediately check which strategies meet it.
+
+#### 3.8.3 Expected Ranges (Estimates, Not Targets)
+
+These are rough estimates for reference based on component characteristics. They are **not** performance targets — we have no latency budget yet.
+
+| Strategy | Expected `total_ms` Range | Dominant Cost |
+|----------|--------------------------|---------------|
+| `passthrough` (no rerank) | ~50–150ms | Embedding API + retrieval round-trip |
+| `cross_encoder` | ~200–500ms | Reranking 50 pairs through the cross-encoder |
+| `azure_semantic` | ~150–400ms | Azure's built-in semantic ranker |
+| `llm_rerank` (post-MVP) | ~1–3s | LLM API call for reranking |
+
+SQLite backend will be significantly faster on `retrieve_ms` (sub-10ms vs. 50–200ms for Azure), but `embed_ms` and `rerank_ms` are the same since they hit the same external APIs.
+
+#### 3.8.4 What We Do With This Data
+
+For now: collect and store. The baseline data will inform future decisions about:
+- Whether reranking is acceptable for interactive use or should be async/optional.
+- Whether embedding latency justifies caching query embeddings for repeated/similar queries.
+- What tier of Azure AI Search (and which region) meets latency requirements at scale.
+
+No premature optimization — measure first, then decide.
 
 ---
 
@@ -729,6 +894,16 @@ This is the order in which we test retrieval strategies, designed to build under
 | 8 | `cross_encoder` vs. `azure_semantic` | Which reranker is better for code? | Same index, different ranker |
 
 **Expected outcome:** Hybrid beats both baselines (PRD Success Criterion #5). Summary embeddings help for conceptual queries. Reranking lifts NDCG@10 by 5–15%.
+
+### 5.5 Summary Quality Validation Plan
+
+LLM-generated summaries are a core enrichment in the pipeline — they power the `summary` BM25 field and `summary_vector` embeddings. But we're assuming they help retrieval. We need to verify.
+
+**Indirect measure (Phase 2, comparison #4):** Compare `hybrid_rrf` (BM25 + content_vector) against `hybrid_rrf_summary` (BM25 + content_vector + summary_vector) on the eval dataset. If summaries improve retrieval, NDCG@10 delta is positive. This is the primary signal and it comes from an experiment we're already running — no extra work.
+
+**Direct measure (Phase 2, stretch):** Sample 50 summaries from the indexed corpus. Have 2 team members rate each summary on a 1–5 scale for accuracy (does it correctly describe the code?) and relevance (would it help a developer find this code via search?). This catches the case where summaries are well-embedded but factually wrong — vector search wouldn't know the difference, but a human reviewer would. If we're tight on time, skip this and rely on the indirect measure.
+
+**If summaries hurt retrieval (negative NDCG@10 delta):** Don't just disable them. Investigate which summary types degrade quality — it might be that summaries for short utility functions are noisy while summaries for complex classes are valuable. Check summary quality by `node_type` and by code length. The fix might be "only summarize chunks above N tokens" rather than "disable summaries entirely."
 
 ### 5.3 Phase 3 Comparisons (Weeks 6–8): Optimization
 
