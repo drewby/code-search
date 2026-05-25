@@ -1,0 +1,1085 @@
+openapi: "3.1.0"
+info:
+  title: CodeSearch API
+  version: "0.1.0"
+  description: |
+    Code search experimentation platform API.
+    No authentication required (internal MVP tool).
+  contact:
+    name: Drew Robbins
+
+servers:
+  - url: http://localhost:8000
+    description: Local development
+
+paths:
+  /api/search:
+    get:
+      operationId: search
+      summary: Execute a search query
+      description: Accepts a search query, runs it through the retrieval pipeline, returns ranked results.
+      tags: [Search]
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 500
+          description: Search query text
+        - name: repo
+          in: query
+          schema:
+            type: string
+          description: Filter results to a single repo
+        - name: language
+          in: query
+          schema:
+            type: string
+          description: Filter by programming language
+        - name: path_prefix
+          in: query
+          schema:
+            type: string
+          description: Filter by file path prefix
+        - name: retriever
+          in: query
+          schema:
+            type: string
+          description: Override retriever strategy
+        - name: ranker
+          in: query
+          schema:
+            type: string
+          description: Override ranker strategy
+        - name: backend
+          in: query
+          schema:
+            type: string
+            enum: [azure_ai_search, sqlite]
+          description: Override index backend
+        - name: top_k
+          in: query
+          schema:
+            type: integer
+            default: 10
+            minimum: 1
+            maximum: 100
+          description: Number of results to return
+      responses:
+        "200":
+          description: Search results
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SearchResponse"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/search/compare:
+    get:
+      operationId: searchCompare
+      summary: A/B comparison search
+      description: Run the same query against two pipeline configurations and return side-by-side results.
+      tags: [Search]
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 500
+        - name: repo
+          in: query
+          schema:
+            type: string
+        - name: language
+          in: query
+          schema:
+            type: string
+        - name: path_prefix
+          in: query
+          schema:
+            type: string
+        - name: top_k
+          in: query
+          schema:
+            type: integer
+            default: 10
+            minimum: 1
+            maximum: 100
+        - name: retriever_a
+          in: query
+          required: true
+          schema:
+            type: string
+          description: Retriever strategy for config A
+        - name: ranker_a
+          in: query
+          schema:
+            type: string
+          description: Ranker strategy for config A
+        - name: backend_a
+          in: query
+          schema:
+            type: string
+            enum: [azure_ai_search, sqlite]
+        - name: retriever_b
+          in: query
+          required: true
+          schema:
+            type: string
+          description: Retriever strategy for config B
+        - name: ranker_b
+          in: query
+          schema:
+            type: string
+          description: Ranker strategy for config B
+        - name: backend_b
+          in: query
+          schema:
+            type: string
+            enum: [azure_ai_search, sqlite]
+      responses:
+        "200":
+          description: Side-by-side comparison results
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CompareResponse"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/chunk/{chunk_id}:
+    get:
+      operationId: getChunk
+      summary: Get a single chunk with full metadata
+      tags: [Chunks]
+      parameters:
+        - name: chunk_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Chunk detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChunkDetail"
+        "404":
+          description: Chunk not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/chunk/{chunk_id}/context:
+    get:
+      operationId: getChunkContext
+      summary: Get chunk with surrounding file lines
+      tags: [Chunks]
+      parameters:
+        - name: chunk_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: context_lines
+          in: query
+          schema:
+            type: integer
+            default: 10
+            minimum: 0
+            maximum: 100
+          description: Number of lines of context before and after the chunk
+      responses:
+        "200":
+          description: Chunk with surrounding file context
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChunkContextResponse"
+        "404":
+          description: Chunk not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/pipeline/run:
+    post:
+      operationId: runPipeline
+      summary: Trigger a pipeline run
+      description: Starts a pipeline run. Returns immediately with a run_id. Progress is streamed via SSE on the response.
+      tags: [Pipeline]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PipelineRunRequest"
+      responses:
+        "200":
+          description: SSE event stream of pipeline progress
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: Server-Sent Events stream with JSON event payloads
+        "409":
+          description: A pipeline run is already in progress
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/pipeline/strategies:
+    get:
+      operationId: listStrategies
+      summary: List available strategies and config schemas
+      tags: [Pipeline]
+      responses:
+        "200":
+          description: Available strategies per pipeline stage
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StrategiesResponse"
+
+  /api/pipeline/runs:
+    get:
+      operationId: listPipelineRuns
+      summary: List previous pipeline runs
+      tags: [Pipeline]
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+            minimum: 1
+            maximum: 100
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+            minimum: 0
+        - name: repo
+          in: query
+          schema:
+            type: string
+          description: Filter by repo_id
+      responses:
+        "200":
+          description: List of pipeline runs
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PipelineRunsResponse"
+
+  /api/eval/run:
+    get:
+      operationId: runEval
+      summary: Trigger an eval run
+      description: Runs the eval harness synchronously and returns results.
+      tags: [Eval]
+      parameters:
+        - name: dataset_path
+          in: query
+          schema:
+            type: string
+          description: Path to eval dataset JSON (default from config)
+        - name: compare_to
+          in: query
+          schema:
+            type: string
+            format: uuid
+          description: Previous run_id for delta comparison
+      responses:
+        "200":
+          description: Eval run results
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvalRunResult"
+
+  /api/eval/results:
+    get:
+      operationId: listEvalResults
+      summary: List eval results
+      tags: [Eval]
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+            minimum: 1
+            maximum: 100
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+            minimum: 0
+      responses:
+        "200":
+          description: List of eval run results
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvalResultsListResponse"
+
+  /api/feedback:
+    post:
+      operationId: submitFeedback
+      summary: Submit relevance feedback
+      tags: [Feedback]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FeedbackRequest"
+      responses:
+        "201":
+          description: Feedback recorded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FeedbackResponse"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/stats:
+    get:
+      operationId: getStats
+      summary: Index stats
+      tags: [Admin]
+      responses:
+        "200":
+          description: Index and pipeline statistics
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatsResponse"
+
+  /api/repos:
+    get:
+      operationId: listRepos
+      summary: List configured repos
+      description: Returns all repos with their indexing status, last indexed SHA, and GitHub URL for quick inspection.
+      tags: [Repos]
+      responses:
+        "200":
+          description: List of repos
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  repos:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/RepoInfo"
+    post:
+      operationId: addRepo
+      summary: Add a repo to index
+      description: Add a public GitHub repo by URL. Validates the URL is accessible before adding.
+      tags: [Repos]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url:
+                  type: string
+                  description: GitHub repo URL (e.g., https://github.com/owner/repo)
+                  example: "https://github.com/tiangolo/fastapi"
+                branch:
+                  type: string
+                  default: "main"
+                  description: Branch to index
+      responses:
+        "201":
+          description: Repo added
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RepoInfo"
+        "400":
+          description: Invalid URL or repo not accessible
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Repo already exists
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/repos/{repo_id}:
+    get:
+      operationId: getRepo
+      summary: Get repo details
+      tags: [Repos]
+      parameters:
+        - name: repo_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Repo details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RepoInfo"
+        "404":
+          description: Repo not found
+    delete:
+      operationId: removeRepo
+      summary: Remove a repo
+      description: Removes the repo from the config and deletes all its chunks from the index.
+      tags: [Repos]
+      parameters:
+        - name: repo_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Repo removed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  repo_id:
+                    type: string
+                  chunks_deleted:
+                    type: integer
+        "404":
+          description: Repo not found
+
+  /api/repos/{repo_id}/sync:
+    post:
+      operationId: syncRepo
+      summary: Trigger sync for a single repo
+      description: Clones or pulls the latest code for this repo. Does not re-index — use pipeline run for that.
+      tags: [Repos]
+      parameters:
+        - name: repo_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Sync completed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  repo_id:
+                    type: string
+                  commit_sha:
+                    type: string
+                  files_changed:
+                    type: integer
+
+  /api/health:
+    get:
+      operationId: healthCheck
+      summary: Health check
+      tags: [Admin]
+      responses:
+        "200":
+          description: Server is running
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+
+components:
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum:
+                - VALIDATION_ERROR
+                - NOT_FOUND
+                - SEARCH_UNAVAILABLE
+                - DATABASE_ERROR
+                - PIPELINE_ERROR
+                - PIPELINE_BUSY
+            message:
+              type: string
+            details:
+              type: object
+
+    ChunkResult:
+      type: object
+      required: [chunk_id, repo_id, file_path, language, content, start_line, end_line, scores]
+      properties:
+        chunk_id:
+          type: string
+        repo_id:
+          type: string
+        file_path:
+          type: string
+        language:
+          type: string
+        content:
+          type: string
+        summary:
+          type: string
+          nullable: true
+        start_line:
+          type: integer
+        end_line:
+          type: integer
+        parent_scope:
+          type: string
+          nullable: true
+        node_type:
+          type: string
+          nullable: true
+        github_url:
+          type: string
+          description: Direct link to this code on GitHub (file + line range)
+          example: "https://github.com/tiangolo/fastapi/blob/main/fastapi/routing.py#L42-L68"
+        scores:
+          $ref: "#/components/schemas/Scores"
+        retrieval_source:
+          type: string
+        reranker_used:
+          type: string
+
+    Scores:
+      type: object
+      properties:
+        retrieval_score:
+          type: number
+          format: float
+        rerank_score:
+          type: number
+          format: float
+          nullable: true
+        final_score:
+          type: number
+          format: float
+
+    LatencyBreakdown:
+      type: object
+      properties:
+        embed_ms:
+          type: integer
+        retrieve_ms:
+          type: integer
+        rerank_ms:
+          type: integer
+        total_ms:
+          type: integer
+
+    SearchMetadata:
+      type: object
+      properties:
+        total_results:
+          type: integer
+        retriever_strategy:
+          type: string
+        ranker_strategy:
+          type: string
+        backend:
+          type: string
+        latency:
+          $ref: "#/components/schemas/LatencyBreakdown"
+
+    SearchResponse:
+      type: object
+      required: [query_id, query, results, metadata]
+      properties:
+        query_id:
+          type: string
+          format: uuid
+        query:
+          type: string
+        results:
+          type: array
+          items:
+            $ref: "#/components/schemas/ChunkResult"
+        metadata:
+          $ref: "#/components/schemas/SearchMetadata"
+
+    CompareResponse:
+      type: object
+      required: [query_id, query, config_a, config_b]
+      properties:
+        query_id:
+          type: string
+          format: uuid
+        query:
+          type: string
+        config_a:
+          type: object
+          required: [results, metadata]
+          properties:
+            results:
+              type: array
+              items:
+                $ref: "#/components/schemas/ChunkResult"
+            metadata:
+              $ref: "#/components/schemas/SearchMetadata"
+        config_b:
+          type: object
+          required: [results, metadata]
+          properties:
+            results:
+              type: array
+              items:
+                $ref: "#/components/schemas/ChunkResult"
+            metadata:
+              $ref: "#/components/schemas/SearchMetadata"
+        overlap:
+          type: object
+          properties:
+            shared_chunk_ids:
+              type: array
+              items:
+                type: string
+            jaccard_similarity:
+              type: number
+              format: float
+
+    ChunkDetail:
+      type: object
+      required: [chunk_id, repo_id, file_path, language, content, start_line, end_line]
+      properties:
+        chunk_id:
+          type: string
+        repo_id:
+          type: string
+        file_path:
+          type: string
+        language:
+          type: string
+        content:
+          type: string
+        summary:
+          type: string
+          nullable: true
+        start_line:
+          type: integer
+        end_line:
+          type: integer
+        token_count:
+          type: integer
+        content_hash:
+          type: string
+        parent_scope:
+          type: string
+          nullable: true
+        node_type:
+          type: string
+          nullable: true
+        imports:
+          type: array
+          items:
+            type: string
+        commit_sha:
+          type: string
+          nullable: true
+
+    ChunkContextResponse:
+      type: object
+      required: [chunk, context_before, context_after, file_path, total_file_lines]
+      properties:
+        chunk:
+          $ref: "#/components/schemas/ChunkDetail"
+        context_before:
+          type: string
+          description: Lines of code before the chunk
+        context_after:
+          type: string
+          description: Lines of code after the chunk
+        file_path:
+          type: string
+        total_file_lines:
+          type: integer
+        context_start_line:
+          type: integer
+        context_end_line:
+          type: integer
+
+    PipelineRunRequest:
+      type: object
+      properties:
+        config_path:
+          type: string
+          description: Path to pipeline config YAML (default from active config)
+        repo:
+          type: string
+          description: Run pipeline for a single repo by label
+        incremental:
+          type: boolean
+          default: true
+          description: Process only changed files
+
+    PipelineRunEvent:
+      type: object
+      required: [event, data]
+      properties:
+        event:
+          type: string
+          enum:
+            - stage_started
+            - stage_progress
+            - stage_completed
+            - file_processed
+            - pipeline_completed
+            - pipeline_error
+        data:
+          type: object
+
+    StrategiesResponse:
+      type: object
+      required: [stages]
+      properties:
+        stages:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              $ref: "#/components/schemas/StrategyInfo"
+
+    StrategyInfo:
+      type: object
+      required: [strategy_id, name]
+      properties:
+        strategy_id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        config_schema:
+          type: object
+          description: JSON Schema for strategy-specific config
+
+    PipelineRunSummary:
+      type: object
+      required: [run_id, repo_id, status, started_at]
+      properties:
+        run_id:
+          type: string
+          format: uuid
+        repo_id:
+          type: string
+        status:
+          type: string
+          enum: [running, completed, failed]
+        started_at:
+          type: string
+          format: date-time
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+        files_processed:
+          type: integer
+        chunks_created:
+          type: integer
+        embeddings_computed:
+          type: integer
+        embeddings_cached:
+          type: integer
+        cost_estimate:
+          type: number
+          format: float
+        error_message:
+          type: string
+          nullable: true
+
+    PipelineRunsResponse:
+      type: object
+      required: [runs, total]
+      properties:
+        runs:
+          type: array
+          items:
+            $ref: "#/components/schemas/PipelineRunSummary"
+        total:
+          type: integer
+
+    EvalMetrics:
+      type: object
+      properties:
+        mrr:
+          type: number
+          format: float
+        ndcg_at_5:
+          type: number
+          format: float
+        ndcg_at_10:
+          type: number
+          format: float
+        recall_at_10:
+          type: number
+          format: float
+        recall_at_100:
+          type: number
+          format: float
+        precision_at_10:
+          type: number
+          format: float
+        latency_p50_ms:
+          type: integer
+        latency_p95_ms:
+          type: integer
+        latency_p99_ms:
+          type: integer
+
+    EvalRunResult:
+      type: object
+      required: [run_id, status, metrics, created_at]
+      properties:
+        run_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [running, completed, failed]
+        config_snapshot:
+          type: object
+        dataset_version:
+          type: string
+        metrics:
+          $ref: "#/components/schemas/EvalMetrics"
+        per_query_type:
+          type: object
+          additionalProperties:
+            $ref: "#/components/schemas/EvalMetrics"
+        comparison:
+          type: object
+          nullable: true
+          properties:
+            baseline_run_id:
+              type: string
+              format: uuid
+            mrr_delta:
+              type: number
+              format: float
+            ndcg_at_10_delta:
+              type: number
+              format: float
+        created_at:
+          type: string
+          format: date-time
+
+    EvalResultsListResponse:
+      type: object
+      required: [results, total]
+      properties:
+        results:
+          type: array
+          items:
+            $ref: "#/components/schemas/EvalRunResult"
+        total:
+          type: integer
+
+    FeedbackRequest:
+      type: object
+      required: [query_id, chunk_id, relevance, judged_by]
+      properties:
+        query_id:
+          type: string
+          format: uuid
+        chunk_id:
+          type: string
+        relevance:
+          type: integer
+          minimum: 0
+          maximum: 3
+          description: "0=irrelevant, 1=marginal, 2=relevant, 3=highly relevant"
+        judged_by:
+          type: string
+          minLength: 1
+
+    FeedbackResponse:
+      type: object
+      required: [judgment_id]
+      properties:
+        judgment_id:
+          type: string
+          format: uuid
+
+    RepoStats:
+      type: object
+      properties:
+        repo_id:
+          type: string
+        url:
+          type: string
+        branch:
+          type: string
+        last_indexed_sha:
+          type: string
+          nullable: true
+        last_indexed_at:
+          type: string
+          format: date-time
+          nullable: true
+        status:
+          type: string
+
+    StatsResponse:
+      type: object
+      properties:
+        repos:
+          type: object
+          properties:
+            total:
+              type: integer
+            indexed:
+              type: integer
+            pending:
+              type: integer
+            repos:
+              type: array
+              items:
+                $ref: "#/components/schemas/RepoStats"
+        index:
+          type: object
+          properties:
+            total_chunks:
+              type: integer
+            total_files:
+              type: integer
+            languages:
+              type: object
+              additionalProperties:
+                type: integer
+        pipeline:
+          type: object
+          properties:
+            last_run_id:
+              type: string
+              nullable: true
+            last_run_at:
+              type: string
+              format: date-time
+              nullable: true
+            total_indexing_runs:
+              type: integer
+            total_embeddings_computed:
+              type: integer
+            total_embeddings_cached:
+              type: integer
+            cache_hit_rate:
+              type: number
+              format: float
+        eval:
+          type: object
+          properties:
+            last_eval_run_id:
+              type: string
+              nullable: true
+            last_eval_at:
+              type: string
+              format: date-time
+              nullable: true
+            last_mrr:
+              type: number
+              format: float
+              nullable: true
+            last_ndcg_at_10:
+              type: number
+              format: float
+              nullable: true
+            total_eval_runs:
+              type: integer
+
+    RepoInfo:
+      type: object
+      required: [repo_id, url, branch, status]
+      properties:
+        repo_id:
+          type: string
+          description: Short identifier derived from URL (e.g., "tiangolo/fastapi")
+        url:
+          type: string
+          description: GitHub repo URL
+          example: "https://github.com/tiangolo/fastapi"
+        branch:
+          type: string
+          example: "main"
+        status:
+          type: string
+          enum: [new, syncing, synced, indexing, indexed, error]
+        github_url:
+          type: string
+          description: Direct link to browse the repo on GitHub at the indexed commit
+          example: "https://github.com/tiangolo/fastapi/tree/abc1234"
+        last_indexed_sha:
+          type: string
+          nullable: true
+        last_indexed_at:
+          type: string
+          format: date-time
+          nullable: true
+        chunk_count:
+          type: integer
+          description: Number of chunks currently in the index for this repo
+        file_count:
+          type: integer
+          description: Number of files indexed
+        error_message:
+          type: string
+          nullable: true
+          description: Last error message if status is "error"
+
+    HealthResponse:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+        version:
+          type: string
+        uptime_seconds:
+          type: number
+          format: float

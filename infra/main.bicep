@@ -51,6 +51,7 @@ var storageAccountName = replace('st${projectName}${environment}', '-', '')
 var keyVaultName = 'kv-${resourcePrefix}'
 var logAnalyticsName = 'log-${resourcePrefix}'
 var appInsightsName = 'appi-${resourcePrefix}'
+var openAiName = 'oai-${resourcePrefix}'
 
 var tags = {
   project: projectName
@@ -106,6 +107,7 @@ resource searchService 'Microsoft.Search/searchServices@2023-11-01' = {
     replicaCount: 1
     partitionCount: 1
     hostingMode: 'default'
+    disableLocalAuth: false  // required for listAdminKeys() to store key in Key Vault
   }
 }
 
@@ -200,6 +202,78 @@ resource evalDataContainer 'Microsoft.Storage/storageAccounts/blobServices/conta
 }
 
 // ============================================================================
+// Azure OpenAI
+// ============================================================================
+
+resource openAi 'Microsoft.CognitiveServices/accounts@2024-10-01' = {
+  name: openAiName
+  location: location
+  tags: tags
+  kind: 'OpenAI'
+  sku: {
+    name: 'S0'
+  }
+  properties: {
+    customSubDomainName: openAiName
+    publicNetworkAccess: 'Enabled'
+    disableLocalAuth: false  // required for listKeys() to store key in Key Vault
+  }
+}
+
+// text-embedding-3-small — cost-effective baseline embedder
+resource embeddingSmallDeployment 'Microsoft.CognitiveServices/accounts/deployments@2024-10-01' = {
+  parent: openAi
+  name: 'text-embedding-3-small'
+  sku: {
+    name: 'Standard'
+    capacity: 120  // 120K tokens/min
+  }
+  properties: {
+    model: {
+      format: 'OpenAI'
+      name: 'text-embedding-3-small'
+      version: '1'
+    }
+  }
+}
+
+// text-embedding-3-large — higher quality, higher cost
+resource embeddingLargeDeployment 'Microsoft.CognitiveServices/accounts/deployments@2024-10-01' = {
+  parent: openAi
+  name: 'text-embedding-3-large'
+  dependsOn: [embeddingSmallDeployment]
+  sku: {
+    name: 'Standard'
+    capacity: 120
+  }
+  properties: {
+    model: {
+      format: 'OpenAI'
+      name: 'text-embedding-3-large'
+      version: '1'
+    }
+  }
+}
+
+// gpt-4o-mini — for summarization enrichment
+resource gpt4oMiniDeployment 'Microsoft.CognitiveServices/accounts/deployments@2024-10-01' = {
+  parent: openAi
+  name: 'gpt-4o-mini'
+  dependsOn: [embeddingLargeDeployment]
+  sku: {
+    name: 'GlobalStandard'
+    capacity: 30  // 30K tokens/min
+  }
+  properties: {
+    model: {
+      format: 'OpenAI'
+      name: 'gpt-4o-mini'
+      version: '2024-07-18'
+    }
+  }
+}
+
+// ============================================================================
 // Key Vault
 // ============================================================================
 
@@ -249,6 +323,11 @@ resource storageConnectionStringSecret 'Microsoft.KeyVault/vaults/secrets@2023-0
   }
 }
 
+// NOTE: Azure OpenAI API key is NOT stored in Key Vault during deployment
+// because Cognitive Services defaults disableLocalAuth=true and Bicep cannot
+// reliably override it. Use `./infra/collect-env.sh` after deployment to
+// fetch the key via CLI (which re-enables local auth first).
+
 // ============================================================================
 // Outputs — connection info for the team
 // ============================================================================
@@ -264,6 +343,9 @@ output storageBlobEndpoint string = storageAccount.properties.primaryEndpoints.b
 
 output keyVaultName string = keyVault.name
 output keyVaultUri string = keyVault.properties.vaultUri
+
+output openAiEndpoint string = openAi.properties.endpoint
+output openAiName string = openAi.name
 
 output logAnalyticsWorkspaceId string = logAnalytics.properties.customerId
 output appInsightsConnectionString string = appInsights.properties.ConnectionString

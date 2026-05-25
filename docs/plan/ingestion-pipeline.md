@@ -628,6 +628,7 @@ class EnrichmentConfig:
     field_name: str          # target vector field name
     language: str            # output language
     enabled: bool = True
+    embedder: str | None = None  # optional: override pipeline-level embedder for this enrichment
     params: dict = field(default_factory=dict)  # strategy-specific params (model, prompt, etc.)
 ```
 
@@ -849,11 +850,13 @@ enrichments:
   - type: "identity"
     field_name: "content_vector"
     language: "code"
+    # embedder: "voyage_code_3"  # optional: use a code-optimized model instead of pipeline default
 
   # English summary
   - type: "llm_summary"
     field_name: "summary_vector"
     language: "en"
+    # embedder: "text-embedding-3-large"  # optional: NL-optimized model for summaries
     params:
       model_id: "gpt-4o-mini"
       prompt_version: "v1"
@@ -862,6 +865,7 @@ enrichments:
   - type: "llm_summary"
     field_name: "summary_ja_vector"
     language: "ja"
+    # embedder: "multilingual-e5-large"  # optional: multilingual model for non-English
     params:
       model_id: "gpt-4o-mini"
       prompt_version: "v1"
@@ -877,6 +881,8 @@ enrichments:
 ```
 
 The field names in the enrichment config drive the vector fields in the index schema. Kane's retrieval pipeline can target any subset of these fields for multi-vector RRF.
+
+**Per-enrichment embedder override (Updated 2026-05-15):** Each enrichment can optionally specify an `embedder` field to override the pipeline-level default embedder. If omitted, the pipeline default is used. This enables using code-optimized models (e.g., Voyage Code 3) for raw code embeddings and NL-optimized models (e.g., text-embedding-3-large) for summaries. The cache key already includes the enrichment type, so different embedders for the same content produce separate cache entries. Embedder instances are lazily created and shared across enrichments that reference the same model.
 
 ### 4.9 Vector field sizing
 

@@ -118,4 +118,68 @@
 
 ---
 
-*Last updated: 2026-05-15 by Ripley*
+## Repo Diversity Experiments
+
+### EXP-011: Repo size impact on chunking quality
+
+- **Question:** Does the pipeline produce worse eval scores on large repos (>10K files) vs small repos (<1K files)?
+- **Hypothesis:** Large repos may have more generated code, deeper nesting, and longer files — all of which stress the chunker. Per-repo MRR may drop as repo size increases.
+- **Method:** Measure per-repo MRR across small/medium/large repos. Categorize repos as small (<1K files), medium (1K–10K), large (>10K). Compare MRR distributions across size buckets.
+- **Status:** needs repos selected
+- **Owner:** Kane
+- **Phase:** Phase 2
+
+### EXP-012: Programming language impact
+
+- **Question:** Does tree-sitter chunking quality vary by language?
+- **Hypothesis:** Languages with different structural conventions (Python decorators, Go interfaces, Rust traits) may produce chunks of varying quality. Tree-sitter grammar maturity also varies.
+- **Method:** Compare per-repo MRR for Python, TypeScript, Go, Rust, Java repos using the same embedding model. Hold all other variables constant.
+- **Status:** needs multilingual eval queries
+- **Owner:** Kane
+- **Phase:** Phase 2
+
+### EXP-013: Spoken language impact
+
+- **Question:** For repos documented/commented primarily in Japanese (or other non-English languages), does English-only summary enrichment help or hurt?
+- **Hypothesis:** English summaries may mismatch the intent of Japanese comments and variable names, degrading retrieval. Japanese summary enrichment may perform better for Japanese-query users.
+- **Method:** Compare English-only vs Japanese summary enrichment on Japanese-primary repos. Measure MRR@10 with Japanese eval queries.
+- **Status:** needs Japanese-primary repos selected
+- **Owner:** Kane
+- **Phase:** Phase 3
+
+### EXP-014: Cross-repo eval stability
+
+- **Question:** When adding a new repo to the index, do existing repos' eval scores change?
+- **Hypothesis:** Scores should be stable since queries are repo-scoped. However, embedding model drift, vector index rebuilds, or BM25 IDF shifts could cause regression.
+- **Method:** Run before/after comparison when adding repos. Capture per-repo metrics snapshot before expansion, add new repo, re-run eval, diff per-repo metrics. Flag any delta >1% MRR as regression.
+- **Status:** methodology defined, run during Phase 2 expansion
+- **Owner:** Kane
+- **Phase:** Phase 2
+
+### EXP-015: OOP vs functional vs scripting code
+
+- **Question:** Does code style affect chunking quality?
+- **Hypothesis:** tree_sitter_class may outperform tree_sitter_function for Java (OOP-heavy), but the reverse for Rust (trait-based). Bash/scripting code may not benefit from either.
+- **Method:** Compare tree_sitter_function vs tree_sitter_class on Java (OOP-heavy), Rust (trait-based), and Bash (scripting). Measure per-repo MRR and NDCG@10.
+- **Status:** planned Phase 3
+- **Owner:** Kane
+- **Phase:** Phase 3
+
+---
+
+## Planned Eval Repo Expansion
+
+> Tracks the planned repo expansion across diversity axes to ensure eval coverage of different languages, sizes, spoken languages, and coding styles.
+
+| Phase | Repos | Size | Language | Spoken Lang | Style | Notes |
+|-------|-------|------|----------|-------------|-------|-------|
+| Phase 1 | FastAPI, Click, Rich | Small-Med | Python | English | Mixed | Bootstrap dataset |
+| Phase 2 | + typescript repo (e.g., zod or trpc) | Medium | TypeScript | English | Functional | Test TS tree-sitter |
+| Phase 2 | + Go repo (e.g., cobra or gin) | Medium | Go | English | Imperative | Test Go tree-sitter |
+| Phase 3 | + Large repo (e.g., vscode or kubernetes) | Large | TS/Go | English | Mixed | Scale test |
+| Phase 3 | + Japanese repo (TBD) | Any | Any | Japanese | Any | Multilingual test |
+| Phase 3 | + Java repo (e.g., spring-boot) | Large | Java | English | OOP | Class chunking test |
+
+---
+
+*Last updated: 2026-05-15 by Kane*
