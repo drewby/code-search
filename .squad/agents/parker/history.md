@@ -75,3 +75,18 @@
 - Updated `docs/plan/ingestion-pipeline.md` Section 4: added `embedder` field to `EnrichmentConfig` dataclass, added commented override examples to Section 4.8 YAML, added explanation note.
 - Fully backward compatible — existing configs with no `embedder` per enrichment work unchanged.
 - Decision record: `.squad/decisions/inbox/parker-per-enrichment-embedder.md`
+
+### 2026-05-25 — Full Click Repo Re-Index for Eval Coverage
+
+- **Problem:** Only 10 of 17 Python source files were indexed (370 chunks). Missing files included `decorators.py`, `testing.py`, `__init__.py`, `parser.py`, `globals.py`, `_textwrap.py`, `_utils.py`, `_winconsole.py`. Several eval queries (e.g., Q033 targeting `decorators.py`) failed because their target files weren't in the index.
+- **Root cause:** The previous index was created by a pipeline run that was accidentally killed mid-execution (piped through `head -80` which terminated the process after 80 lines of output). The pipeline processed files in `rglob` order — non-Python files first, then Python files alphabetically. The first ~10 Python files made it, the rest were never reached.
+- **Fix:** Deleted `data/smoke-test.db` for a clean slate, then ran `run_pipeline(config, incremental=False)` which re-cloned the repo and did a full scan + chunk + embed + write cycle.
+- **Result:** 33 files indexed, 482 chunks, 0 errors. All 17 Python source files from `src/click/` are now in the index, including all critical files:
+  - `src/click/decorators.py`: 14 chunks
+  - `src/click/__init__.py`: 2 chunks
+  - `src/click/testing.py`: 30 chunks
+  - `src/click/core.py`: 124 chunks (largest file)
+  - Plus `parser.py` (22), `globals.py` (3), `_textwrap.py` (6), `_utils.py` (3), `_winconsole.py` (18)
+- **Pipeline note:** The `--full` flag (incremental=False) deletes and re-clones the repo via `shutil.rmtree`, but does NOT clear old chunks from the DB. If the DB already has stale chunks, you'll get duplicates. Always delete the DB file before a `--full` re-index to avoid this.
+- **Auth:** Azure AD via `DefaultAzureCredential` (AzureCliCredential) works in the devcontainer. The `AZURE_OPENAI_API_KEY` env var is empty but not needed when `az login` is active.
+- **Performance:** Full re-index took ~64 seconds for 482 chunks (33 files). Rate-limited at ~500 RPM to Azure OpenAI.

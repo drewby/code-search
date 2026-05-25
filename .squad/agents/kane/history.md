@@ -126,3 +126,13 @@
 - `src/codesearch/eval/harness.py`
 - `eval/dataset.json`
 - `.squad/decisions/inbox/kane-phase1-eval-retrieval.md`
+
+### 2026-05-25 — NDCG Normalization Bug Fix
+
+**Problem:** NDCG values exceeded 1.0 because the eval dataset has coarse-grained (file-level) ground truth. Multiple retrieved chunks from the same file all receive the same relevance score, so the actual DCG could exceed the ideal DCG (which was computed from only 2-3 expected results per query).
+
+**Fix:** In `ndcg()` in `src/codesearch/eval/metrics.py`, the ideal DCG is now computed from the union of the pre-defined ideal relevances AND positive relevances found in actual results. This way, if retrieval surfaces more relevant chunks than the ground truth anticipated, the ideal accounts for them, keeping NDCG in [0, 1].
+
+**Verification:** Test case with 5 relevant chunks but only 2 in ideal list now produces NDCG@10 = 0.816 (was >1.0 before).
+
+**Key insight:** When ground truth is at a coarser granularity (file) than retrieval (chunk), the ideal set must be dynamically expanded to include discovered relevances. This is standard practice in IR when relevance judgments are incomplete (unjudged-as-relevant pooling).
