@@ -65,3 +65,13 @@
   2. **Tokenizer/embedding model validation warning:** `codesearch config validate` warns when chunker tokenizer and embedding model use different token counting. Warning, not error.
   3. **Vector field sizing table (Section 4.9):** ~6KB/chunk (identity only, ~330K chunks on Basic tier) to ~36KB+/chunk (all enrichments × 2 languages, ~55K chunks). Guidance: most experiments need only code + one summary language.
 - Decision records merged to `.squad/decisions.md` by Scribe.
+
+### 2026-05-15 — Per-Enrichment Embedder Selection
+
+- Added optional `embedder` field to `EnrichmentConfig` in `models.py`. If `None`, pipeline uses the default embedder.
+- Updated `pipeline.py` orchestrator: replaced single embedder with a lazy embedder resolver. `_get_embedder()` creates instances on demand, keyed by `model_id`, sharing config from the pipeline-level embedder (api_key, batch_size, etc.). `_enrichment_embedder_map` maps field_name → override model_id.
+- Updated `config.py` to parse the new `embedder` field from YAML enrichment configs.
+- Updated `configs/local-default.yaml` with commented-out example of per-enrichment embedder override.
+- Updated `docs/plan/ingestion-pipeline.md` Section 4: added `embedder` field to `EnrichmentConfig` dataclass, added commented override examples to Section 4.8 YAML, added explanation note.
+- Fully backward compatible — existing configs with no `embedder` per enrichment work unchanged.
+- Decision record: `.squad/decisions/inbox/parker-per-enrichment-embedder.md`

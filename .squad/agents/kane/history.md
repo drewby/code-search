@@ -58,3 +58,71 @@
   3. **BM25 weights as hypotheses (Section 1.4):** `file_path: 2.0x`, `summary: 1.5x` marked as initial hypotheses for Phase 2 eval sweep across `{1.0, 1.5, 2.0, 3.0}`.
   4. **Summary quality validation (Section 5.5):** Indirect NDCG comparison (`hybrid_rrf` vs `hybrid_rrf_summary`) + Phase 2 stretch 50-sample human rating.
 - Decision record merged to `.squad/decisions.md` by Scribe.
+
+### 2026-05-15 — Per-Repo Eval Breakdowns & Repo Diversity Experiments
+
+**Changes made:**
+
+1. **`src/codesearch/eval/harness.py` — per-repo metric slicing:**
+   - Added `target_repos: list[str]` to `QueryEvalResult` so repo info flows through to metric aggregation.
+   - Added `metrics_by_repo: dict[str, dict[str, float]]` and `metrics_by_repo_category: dict[str, dict[str, float]]` to `EvalResult`. The repo×category key format is `"repo_id:category"`.
+   - `run_eval()` now computes per-repo metrics and per-repo×category matrix alongside existing per-category breakdowns. Groups queries by `target_repos` field from the eval dataset.
+   - `print_report()` prints "Per repo:" and "Per repo × category:" sections.
+   - `compare()` prints per-repo MRR/NDCG@10 deltas between two runs.
+   - `result_to_json()` includes `metrics_by_repo` and `metrics_by_repo_category` in serialized output.
+
+2. **`docs/plan/experiments.md` — repo diversity experiments:**
+   - Added EXP-011 through EXP-015 covering repo size impact, programming language impact, spoken language impact, cross-repo eval stability, and OOP vs functional vs scripting code.
+   - Added "Planned Eval Repo Expansion" table documenting Phase 1–3 repo diversity axes.
+
+**Key design decisions:**
+- `metrics_by_repo_category` uses string keys (`"repo_id:category"`) instead of tuple keys for JSON serializability. Tuples would break `result_to_json()`.
+- A query can target multiple repos (e.g., cross-repo queries). Per-repo metrics include a query in every repo it targets. This means per-repo query counts may sum to more than the total query count.
+- Cross-repo eval stability (EXP-014) uses per-repo metrics diff to detect regression — flag any >1% MRR delta as regression when adding new repos.
+
+### 2026-05-15 — Phase 1 Implementation: Eval Dataset + Search Module + Eval Harness
+
+**What was built:**
+
+1. **Eval dataset (`eval/dataset.json`):** 55 queries across FastAPI (24), Click (10), Rich (21). Distribution: 25 conceptual (45%), 18 navigational (33%), 12 dependency (22%). All expected_results marked `verified: false` — need validation after first indexing run.
+
+2. **Shared models (`src/codesearch/models.py`):** `Chunk` and `Summary` dataclasses — the contract between ingestion and retrieval. Parker imports from here.
+
+3. **Index schema (`src/codesearch/index/schema.py`):** `FieldDef` dataclass defining every index field with metadata (filterable, searchable, boost_weight). `generate_sqlite_ddl()` produces full SQLite DDL including FTS5 virtual table, sqlite-vec virtual tables, sync triggers, and indexes.
+
+4. **Search module (`src/codesearch/search/`):**
+   - `base.py`: `RetrieverStrategy` and `RankerStrategy` protocols, `ScoredChunk` dataclass.
+   - `sqlite_retriever.py`: Working `SQLiteRetriever` with real FTS5 BM25 queries (column weights 1.0/1.5/2.0), sqlite-vec cosine kNN, and manual RRF fusion. `reciprocal_rank_fusion()` as a standalone function. Post-filtering workaround for sqlite-vec's no-pre-filter limitation (over-fetch 3x).
+   - `ranker.py`: `PassthroughRanker` (no-op) and `CrossEncoderRanker` (lazy-loads sentence-transformers, default model `ms-marco-MiniLM-L-6-v2`).
+   - `__init__.py`: `RETRIEVER_REGISTRY` with 4 SQLite strategy IDs.
+
+5. **Eval module (`src/codesearch/eval/`):**
+   - `metrics.py`: `mrr()`, `ndcg()`, `recall_at_k()`, `precision_at_k()` — mathematically correct, threshold-configurable.
+   - `harness.py`: `EvalHarness` class with `load_dataset()`, `run_eval()`, `compare()`, `print_report()`, `result_to_json()`. Per-category metric breakdowns. Latency percentile tracking.
+
+**Key implementation decisions:**
+- FTS5 `bm25()` returns negative scores (lower = better); we negate to positive (higher = better) for consistent scoring direction.
+- sqlite-vec returns cosine distance; we convert to similarity (1 - distance).
+- `_serialize_f32()` packs float vectors to little-endian bytes for sqlite-vec.
+- Eval harness maps results to relevance via `file_path` match (not chunk_id, since IDs don't exist pre-indexing).
+- Harness stores config snapshot with every run for reproducibility.
+
+**What's blocked:**
+- No indexed data to test against yet. Waiting on Parker's IndexWriter + first repo ingest.
+- CrossEncoderRanker is a real implementation but untested (needs `sentence-transformers` installed).
+- Eval expected_results need post-indexing validation pass.
+
+**Files created:**
+- `src/codesearch/__init__.py`
+- `src/codesearch/models.py`
+- `src/codesearch/index/__init__.py`
+- `src/codesearch/index/schema.py`
+- `src/codesearch/search/__init__.py`
+- `src/codesearch/search/base.py`
+- `src/codesearch/search/sqlite_retriever.py`
+- `src/codesearch/search/ranker.py`
+- `src/codesearch/eval/__init__.py`
+- `src/codesearch/eval/metrics.py`
+- `src/codesearch/eval/harness.py`
+- `eval/dataset.json`
+- `.squad/decisions/inbox/kane-phase1-eval-retrieval.md`
