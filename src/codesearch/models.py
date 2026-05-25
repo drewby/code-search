@@ -168,6 +168,18 @@ class IndexConfig:
 
 
 @dataclass
+class RetrieverConfig:
+    strategy: str = "sqlite_hybrid_rrf"
+    params: dict = field(default_factory=dict)
+
+
+@dataclass
+class RankerConfig:
+    strategy: str = "passthrough"
+    params: dict = field(default_factory=dict)
+
+
+@dataclass
 class PipelineConfig:
     repos: list[RepoConfig] = field(default_factory=list)
     sync: SyncConfig = field(default_factory=SyncConfig)
@@ -182,6 +194,8 @@ class PipelineConfig:
     ])
     embedder: EmbedderConfig = field(default_factory=EmbedderConfig)
     index: IndexConfig = field(default_factory=IndexConfig)
+    retriever: RetrieverConfig = field(default_factory=RetrieverConfig)
+    ranker: RankerConfig = field(default_factory=RankerConfig)
     metadata_db: str = "./data/codesearch_meta.db"
 
 

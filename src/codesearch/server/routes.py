@@ -156,7 +156,9 @@ async def search(
     # Create fresh instances if strategy overrides differ from defaults
     if retriever and cfg:
         try:
-            retriever_obj = RETRIEVER_REGISTRY[ret_id](cfg)
+            retriever_obj = RETRIEVER_REGISTRY[ret_id](
+                db_path=cfg.index.db_path, strategy_id=ret_id,
+            )
         except Exception as exc:
             raise HTTPException(400, detail={"code": "VALIDATION_ERROR", "message": f"Invalid retriever: {exc}"})
     if ranker and cfg:
@@ -207,7 +209,7 @@ async def search(
         try:
             saved_id = db.save_query(
                 query_text=q,
-                filters_json=filters if filters else None,
+                filters_json={"repo": repo, "language": language, "path_prefix": path_prefix} if any([repo, language, path_prefix]) else None,
                 strategy_json={"retriever": retriever_strategy, "ranker": ranker_strategy},
                 top_k=top_k,
                 result_count=len(results),
@@ -281,7 +283,9 @@ async def search_compare(
         pass
 
     def _run_config(ret_strategy: str, rank_strategy: str | None):
-        ret = RETRIEVER_REGISTRY[ret_strategy](cfg)
+        ret = RETRIEVER_REGISTRY[ret_strategy](
+            db_path=cfg.index.db_path, strategy_id=ret_strategy,
+        )
         rnk = RANKER_REGISTRY[rank_strategy or cfg.ranker.strategy]()
         t0 = time.perf_counter()
         cands = ret.retrieve(q, query_vector, top_k=top_k * 3, repo_id=repo, language=language)

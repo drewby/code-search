@@ -15,7 +15,9 @@ from codesearch.models import (
     EnrichmentConfig,
     IndexConfig,
     PipelineConfig,
+    RankerConfig,
     RepoConfig,
+    RetrieverConfig,
     SyncConfig,
     TokenizerConfig,
 )
@@ -151,6 +153,20 @@ def load_config(config_path: str | Path) -> PipelineConfig:
                 if k not in ("target", "db_path", "search_service", "index_name", "api_key_env")},
     )
 
+    # Parse retriever config
+    ret_raw = raw.get("retriever", {})
+    retriever = RetrieverConfig(
+        strategy=ret_raw.get("strategy", "sqlite_hybrid_rrf"),
+        params={k: v for k, v in ret_raw.items() if k != "strategy"},
+    )
+
+    # Parse ranker config
+    rnk_raw = raw.get("ranker", {})
+    ranker = RankerConfig(
+        strategy=rnk_raw.get("strategy", "passthrough"),
+        params={k: v for k, v in rnk_raw.items() if k != "strategy"},
+    )
+
     return PipelineConfig(
         repos=repos,
         sync=sync,
@@ -159,6 +175,8 @@ def load_config(config_path: str | Path) -> PipelineConfig:
         enrichments=enrichments,
         embedder=embedder,
         index=index,
+        retriever=retriever,
+        ranker=ranker,
         metadata_db=raw.get("metadata_db", "./data/codesearch_meta.db"),
     )
 

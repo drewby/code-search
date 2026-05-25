@@ -54,7 +54,9 @@ async def lifespan(app: FastAPI):
             ret_id = cfg.retriever.strategy
             rnk_id = cfg.ranker.strategy
             if ret_id in RETRIEVER_REGISTRY:
-                app.state.retriever = RETRIEVER_REGISTRY[ret_id](cfg)
+                app.state.retriever = RETRIEVER_REGISTRY[ret_id](
+                    db_path=cfg.index.db_path, strategy_id=ret_id,
+                )
             if rnk_id in RANKER_REGISTRY:
                 app.state.ranker = RANKER_REGISTRY[rnk_id]()
         except (ImportError, AttributeError):
@@ -126,7 +128,7 @@ def _init_db(cfg: Any):
         from codesearch.local_db import SQLiteMetadataStore
         db_path = "./data/codesearch.db"
         if cfg:
-            db_path = getattr(cfg, "local_db_path", None) or db_path
+            db_path = getattr(cfg, "metadata_db", None) or db_path
         store = SQLiteMetadataStore(db_path)
         store.initialize()
         return store

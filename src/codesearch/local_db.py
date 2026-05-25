@@ -208,5 +208,218 @@ class SQLiteMetadataStore:
         ))
         self.conn.commit()
 
+    def initialize(self) -> None:
+        """No-op — schema created in __init__ via _ensure_schema."""
+        pass
+
+    # ------------------------------------------------------------------
+    # Server-facing methods (query_history, eval, stats)
+    # ------------------------------------------------------------------
+
+    def get_stats(self) -> dict:
+        """Aggregate stats for /api/stats."""
+        def _count(table: str) -> int:
+            return self.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]  # noqa: S608
+
+        stats: dict = {}
+        for table in ("repos", "indexing_runs", "chunk_cache", "enrichment_cache"):
+            try:
+                stats[table] = _count(table)
+            except Exception:
+                stats[table] = 0
+
+        # query_history / eval tables may not exist yet
+        for table in ("query_history", "eval_runs", "eval_judgments"):
+            try:
+                stats[table] = _count(table)
+            except Exception:
+                stats[table] = 0
+        return stats
+
+    # --- Query history ---
+
+    def save_query(self, *, query_text: str, filters_json, strategy_json,
+                   top_k: int, result_count: int, results_json,
+                   latency_ms: int, latency_breakdown_json) -> str:
+        self._ensure_query_tables()
+        import uuid as _uuid
+        qid = str(_uuid.uuid4())
+        self.conn.execute("""
+            INSERT INTO query_history (
+                query_id, query_text, filters_json, strategy_json,
+                top_k, result_count, results_json,
+                latency_ms, latency_breakdown_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+        """, (
+            qid, query_text,
+            json.dumps(filters_json) if filters_json else None,
+            json.dumps(strategy_json) if strategy_json else None,
+            top_k, result_count,
+            json.dumps(results_json) if results_json else None,
+            latency_ms,
+            json.dumps(latency_breakdown_json) if latency_breakdown_json else None,
+        ))
+        self.conn.commit()
+        return qid
+
+    def get_query(self, query_id: str) -> dict | None:
+        self._ensure_query_tables()
+        cur = self.conn.execute(
+            "SELECT * FROM query_history WHERE query_id = ?", (query_id,)
+        )
+        row = cur.fetchone()
+        if row is None:
+            return None
+        cols = [d[0] for d in cur.description]
+        d = dict(zip(cols, row))
+        for k in ("filters_json", "strategy_json", "results_json", "latency_breakdown_json"):
+            if d.get(k) and isinstance(d[k], str):
+                d[k] = json.loads(d[k])
+        return d
+
+    def list_queries(self, *, limit: int = 50, offset: int = 0) -> tuple[list[dict], int]:
+        self._ensure_query_tables()
+        total = self.conn.execute("SELECT COUNT(*) FROM query_history").fetchone()[0]
+        cur = self.conn.execute(
+            "SELECT * FROM query_history ORDER BY created_at DESC LIMIT ? OFFSET ?",
+            (limit, offset),
+        )
+        cols = [d[0] for d in cur.description]
+        rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+        for row in rows:
+            for k in ("filters_json", "strategy_json"):
+                if row.get(k) and isinstance(row[k], str):
+                    row[k] = json.loads(row[k])
+        return rows, total
+
+    # --- Eval runs ---
+
+    def create_eval_run(self, *, config_snapshot: dict, dataset_version: str,
+                        dataset_path: str | None = None) -> str:
+        self._ensure_query_tables()
+        import uuid as _uuid
+        rid = str(_uuid.uuid4())
+        self.conn.execute("""
+            INSERT INTO eval_runs (run_id, status, config_json, dataset_version, created_at)
+            VALUES (?, 'running', ?, ?, datetime('now'))
+        """, (rid, json.dumps(config_snapshot), dataset_version))
+        self.conn.commit()
+        return rid
+
+    def complete_eval_run(self, run_id: str, *, status: str, metrics_json=None,
+                          per_query_json=None, comparison_run_id=None,
+                          comparison_json=None) -> None:
+        self._ensure_query_tables()
+        self.conn.execute("""
+            UPDATE eval_runs SET status=?, metrics_json=?, per_query_json=?,
+                comparison_run_id=?, comparison_json=?, completed_at=datetime('now')
+            WHERE run_id=?
+        """, (
+            status,
+            json.dumps(metrics_json) if metrics_json else None,
+            json.dumps(per_query_json) if per_query_json else None,
+            comparison_run_id,
+            json.dumps(comparison_json) if comparison_json else None,
+            run_id,
+        ))
+        self.conn.commit()
+
+    def get_eval_run(self, run_id: str) -> dict | None:
+        self._ensure_query_tables()
+        cur = self.conn.execute("SELECT * FROM eval_runs WHERE run_id = ?", (run_id,))
+        row = cur.fetchone()
+        if row is None:
+            return None
+        cols = [d[0] for d in cur.description]
+        return dict(zip(cols, row))
+
+    def list_eval_runs(self, *, limit: int = 20, offset: int = 0) -> tuple[list[dict], int]:
+        self._ensure_query_tables()
+        total = self.conn.execute("SELECT COUNT(*) FROM eval_runs").fetchone()[0]
+        cur = self.conn.execute(
+            "SELECT * FROM eval_runs ORDER BY created_at DESC LIMIT ? OFFSET ?",
+            (limit, offset),
+        )
+        cols = [d[0] for d in cur.description]
+        return [dict(zip(cols, r)) for r in cur.fetchall()], total
+
+    # --- Eval judgments ---
+
+    def create_judgment(self, *, query_id: str, query_text: str, chunk_id: str,
+                        relevance_score: int, judged_by: str) -> str:
+        self._ensure_query_tables()
+        import uuid as _uuid
+        jid = str(_uuid.uuid4())
+        self.conn.execute("""
+            INSERT INTO eval_judgments (judgment_id, query_id, query_text, chunk_id,
+                relevance_score, judged_by, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+        """, (jid, query_id, query_text, chunk_id, relevance_score, judged_by))
+        self.conn.commit()
+        return jid
+
+    # --- Indexing runs (list) ---
+
+    def list_indexing_runs(self, *, repo_id: str | None = None,
+                           limit: int = 20, offset: int = 0) -> tuple[list[dict], int]:
+        where = ""
+        params: list = []
+        if repo_id:
+            where = "WHERE config_json LIKE ?"
+            params.append(f"%{repo_id}%")
+
+        total = self.conn.execute(
+            f"SELECT COUNT(*) FROM indexing_runs {where}", params  # noqa: S608
+        ).fetchone()[0]
+        cur = self.conn.execute(
+            f"SELECT * FROM indexing_runs {where} ORDER BY started_at DESC LIMIT ? OFFSET ?",  # noqa: S608
+            params + [limit, offset],
+        )
+        cols = [d[0] for d in cur.description]
+        rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+        return rows, total
+
+    # --- Internal helpers ---
+
+    def _ensure_query_tables(self) -> None:
+        """Create server-facing tables if they don't exist."""
+        self.conn.executescript("""
+            CREATE TABLE IF NOT EXISTS query_history (
+                query_id              TEXT PRIMARY KEY,
+                query_text            TEXT NOT NULL,
+                filters_json          TEXT,
+                strategy_json         TEXT,
+                top_k                 INTEGER,
+                result_count          INTEGER,
+                results_json          TEXT,
+                latency_ms            INTEGER,
+                latency_breakdown_json TEXT,
+                created_at            TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS eval_runs (
+                run_id            TEXT PRIMARY KEY,
+                status            TEXT NOT NULL DEFAULT 'running',
+                config_json       TEXT,
+                dataset_version   TEXT,
+                metrics_json      TEXT,
+                per_query_json    TEXT,
+                comparison_run_id TEXT,
+                comparison_json   TEXT,
+                created_at        TEXT NOT NULL,
+                completed_at      TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS eval_judgments (
+                judgment_id     TEXT PRIMARY KEY,
+                query_id        TEXT NOT NULL,
+                query_text      TEXT NOT NULL,
+                chunk_id        TEXT NOT NULL,
+                relevance_score INTEGER NOT NULL,
+                judged_by       TEXT NOT NULL,
+                created_at      TEXT NOT NULL
+            );
+        """)
+
     def close(self) -> None:
         self.conn.close()
