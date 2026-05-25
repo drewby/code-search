@@ -91,7 +91,15 @@ def ndcg(
         actual_rels = [rel for _, rel in results[:k]]
         dcg = _dcg(actual_rels, k)
 
-        sorted_ideal = sorted(ideal_rels, reverse=True)
+        # Merge pre-defined ideal relevances with any positive relevances
+        # found in actual results.  This handles coarse-grained ground truth
+        # (file-level relevance) where multiple chunks from the same file all
+        # receive relevance, producing more relevant hits than the expected
+        # list contains.  Without this, actual DCG can exceed ideal DCG,
+        # yielding NDCG > 1.0.
+        retrieved_rels = [rel for _, rel in results if rel > 0]
+        all_known_rels = list(ideal_rels) + retrieved_rels
+        sorted_ideal = sorted(all_known_rels, reverse=True)
         idcg = _dcg(sorted_ideal, k)
 
         ndcg_sum += (dcg / idcg) if idcg > 0 else 0.0
