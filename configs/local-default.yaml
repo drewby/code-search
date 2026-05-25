@@ -1,0 +1,48 @@
+# codesearch — local-default config
+# SQLite everything, OpenAI embedder, tree_sitter_function chunker
+
+repos: []
+  # Example:
+  # - repo_id: "my-repo"
+  #   url: "https://github.com/owner/repo.git"
+  #   branch: "main"
+
+sync:
+  repos_dir: "./data/repos"
+  max_file_size_bytes: 1000000
+  exclude_patterns:
+    - "node_modules/"
+    - "vendor/"
+    - "__pycache__/"
+    - "dist/"
+    - ".git/"
+    - ".venv/"
+    - "venv/"
+
+tokenizer:
+  strategy: "tiktoken_cl100k"
+
+chunker:
+  strategy: "tree_sitter_function"
+  max_chunk_tokens: 1000
+  min_chunk_tokens: 50
+  overlap_tokens: 100
+
+enrichments:
+  - type: "identity"
+    field_name: "content_vector"
+    language: "code"
+    # embedder: "voyage_code_3"  # optional: override default embedder for this enrichment
+
+embedder:
+  model_id: "text-embedding-3-small"
+  api_key_env: "OPENAI_API_KEY"
+  batch_size: 100
+  max_retries: 3
+  rpm: 500
+
+index:
+  target: "sqlite"
+  db_path: "./data/codesearch.db"
+
+metadata_db: "./data/codesearch_meta.db"
