@@ -1,0 +1,1338 @@
+{
+  "version": "1.0",
+  "created_at": "2026-05-15T00:00:00Z",
+  "description": "Bootstrap eval dataset for code-search MVP. 55 queries across FastAPI, Click, and Rich. Expected results based on known repo structure \u2014 marked verified:false until post-indexing validation.",
+  "target_repos": [
+    "fastapi",
+    "pallets/click",
+    "rich"
+  ],
+  "queries": [
+    {
+      "query_id": "Q001",
+      "query_text": "function that validates request body with Pydantic model",
+      "category": "conceptual",
+      "target_repos": [
+        "fastapi"
+      ],
+      "expected_results": [
+        {
+          "file_path": "fastapi/routing.py",
+          "function_or_class": "APIRoute",
+          "relevance": 3,
+          "notes": "Core routing class handles request body parsing with Pydantic",
+          "verified": false
+        },
+        {
+          "file_path": "fastapi/dependencies/utils.py",
+          "function_or_class": "solve_dependencies",
+          "relevance": 2,
+          "notes": "Dependency solver validates body params",
+          "verified": false
+        }
+      ],
+      "notes": "Tests NL-to-code vocabulary bridging \u2014 'validates' maps to Pydantic parsing"
+    },
+    {
+      "query_id": "Q002",
+      "query_text": "how does FastAPI handle dependency injection",
+      "category": "conceptual",
+      "target_repos": [
+        "fastapi"
+      ],
+      "expected_results": [
+        {
+          "file_path": "fastapi/dependencies/utils.py",
+          "function_or_class": "solve_dependencies",
+          "relevance": 3,
+          "notes": "Main DI resolution logic",
+          "verified": false
+        },
+        {
+          "file_path": "fastapi/dependencies/models.py",
+          "function_or_class": "Dependant",
+          "relevance": 2,
+          "notes": "Data model for dependency tree",
+          "verified": false
+        },
+        {
+          "file_path": "fastapi/params.py",
+          "function_or_class": "Depends",
+          "relevance": 3,
+          "notes": "The Depends() marker class",
+          "verified": false
+        }
+      ],
+      "notes": "Core conceptual query \u2014 DI is a key FastAPI feature"
+    },
+    {
+      "query_id": "Q003",
+      "query_text": "middleware for handling CORS in FastAPI",
+      "category": "conceptual",
+      "target_repos": [
+        "fastapi"
+      ],
+      "expected_results": [
+        {
+          "file_path": "fastapi/middleware/cors.py",
+          "function_or_class": "CORSMiddleware",
+          "relevance": 3,
+          "notes": "Direct CORS middleware (re-exported from Starlette)",
+          "verified": false
+        },
+        {
+          "file_path": "fastapi/applications.py",
+          "function_or_class": "FastAPI.add_middleware",
+          "relevance": 2,
+          "notes": "How to register middleware on the app",
+          "verified": false
+        }
+      ],
+      "notes": "Tests conceptual query about a common web pattern"
+    },
+    {
+      "query_id": "Q004",
+      "query_text": "how to define path parameters with type validation",
+      "category": "conceptual",
+      "target_repos": [
+        "fastapi"
+      ],
+      "expected_results": [
+        {
+          "file_path": "fastapi/params.py",
+          "function_or_class": "Path",
+          "relevance": 3,
+          "notes": "Path parameter class with validation",
+          "verified": false
+        },
+        {
+          "file_path": "fastapi/routing.py",
+          "function_or_class": "APIRoute",
+          "relevance": 2,
+          "notes": "Route handling extracts and validates path params",
+          "verified": false
+        }
+      ],
+      "notes": "Conceptual \u2014 maps natural language to FastAPI's Path() function"
+    },
+    {
+      "query_id": "Q005",
+      "query_text": "error handling and exception handlers in FastAPI",
+      "category": "conceptual",
+      "target_repos": [
+        "fastapi"
+      ],
+      "expected_results": [
+        {
+          "file_path": "fastapi/exception_handlers.py",
+          "function_or_class": "http_exception_handler",
+          "relevance": 3,
+          "notes": "Default exception handler implementations",
+          "verified": false
+        },
+        {
+          "file_path": "fastapi/exceptions.py",
+          "function_or_class": "HTTPException",
+          "relevance": 3,
+          "notes": "FastAPI's HTTPException class",
+          "verified": false
+        },
+        {
+          "file_path": "fastapi/applications.py",
+          "function_or_class": "FastAPI",
+          "relevance": 1,
+          "notes": "App class has add_exception_handler method",
+          "verified": false
+        }
+      ],
+      "notes": "Tests retrieval of error-handling patterns"
+    },
+    {
+      "query_id": "Q006",
+      "query_text": "WebSocket endpoint implementation",
+      "category": "conceptual",
+      "target_repos": [
+        "fastapi"
+      ],
+      "expected_results": [
+        {
+          "file_path": "fastapi/routing.py",
+          "function_or_class": "APIWebSocketRoute",
+          "relevance": 3,
+          "notes": "WebSocket route handling",
+          "verified": false
+        },
+        {
+          "file_path": "fastapi/websockets.py",
+          "function_or_class": "WebSocket",
+          "relevance": 2,
+          "notes": "WebSocket connection class",
+          "verified": false
+        }
+      ],
+      "notes": "Tests conceptual query for a specific protocol"
+    },
+    {
+      "query_id": "Q007",
+      "query_text": "how to generate OpenAPI schema automatically",
+      "category": "conceptual",
+      "target_repos": [
+        "fastapi"
+      ],
+      "expected_results": [
+        {
+          "file_path": "fastapi/openapi/utils.py",
+          "function_or_class": "get_openapi",
+          "relevance": 3,
+          "notes": "Main OpenAPI schema generation function",
+          "verified": false
+        },
+        {
+          "file_path": "fastapi/applications.py",
+          "function_or_class": "FastAPI.openapi",
+          "relevance": 2,
+          "notes": "App method that triggers schema generation",
+          "verified": false
+        }
+      ],
+      "notes": "Core FastAPI feature \u2014 auto-docs"
+    },
+    {
+      "query_id": "Q008",
+      "query_text": "function that serializes response with JSON encoder",
+      "category": "conceptual",
+      "target_repos": [
+        "fastapi"
+      ],
+      "expected_results": [
+        {
+          "file_path": "fastapi/encoders.py",
+          "function_or_class": "jsonable_encoder",
+          "relevance": 3,
+          "notes": "The main JSON encoding utility",
+          "verified": false
+        },
+        {
+          "file_path": "fastapi/responses.py",
+          "function_or_class": "JSONResponse",
+          "relevance": 2,
+          "notes": "JSON response class",
+          "verified": false
+        }
+      ],
+      "notes": "Tests vocabulary bridging: 'serializes' \u2192 encoder"
+    },
+    {
+      "query_id": "Q009",
+      "query_text": "how authentication and security schemes work",
+      "category": "conceptual",
+      "target_repos": [
+        "fastapi"
+      ],
+      "expected_results": [
+        {
+          "file_path": "fastapi/security/oauth2.py",
+          "function_or_class": "OAuth2PasswordBearer",
+          "relevance": 3,
+          "notes": "OAuth2 password bearer token scheme",
+          "verified": false
+        },
+        {
+          "file_path": "fastapi/security/api_key.py",
+          "function_or_class": "APIKeyHeader",
+          "relevance": 2,
+          "notes": "API key authentication scheme",
+          "verified": false
+        },
+        {
+          "file_path": "fastapi/security/http.py",
+          "function_or_class": "HTTPBearer",
+          "relevance": 2,
+          "notes": "HTTP bearer auth scheme",
+          "verified": false
+        }
+      ],
+      "notes": "Broad conceptual query about security"
+    },
+    {
+      "query_id": "Q010",
+      "query_text": "background task execution after response is sent",
+      "category": "conceptual",
+      "target_repos": [
+        "fastapi"
+      ],
+      "expected_results": [
+        {
+          "file_path": "fastapi/background.py",
+          "function_or_class": "BackgroundTasks",
+          "relevance": 3,
+          "notes": "BackgroundTasks class for post-response work",
+          "verified": false
+        }
+      ],
+      "notes": "Specific feature query \u2014 background tasks"
+    },
+    {
+      "query_id": "Q011",
+      "query_text": "how does Click parse command-line arguments",
+      "category": "conceptual",
+      "target_repos": [
+        "pallets/click"
+      ],
+      "expected_results": [
+        {
+          "file_path": "src/click/core.py",
+          "function_or_class": "Command.parse_args",
+          "relevance": 3,
+          "notes": "Main argument parsing entry point",
+          "verified": false
+        },
+        {
+          "file_path": "src/click/core.py",
+          "function_or_class": "BaseCommand.main",
+          "relevance": 2,
+          "notes": "Top-level entry that triggers parsing",
+          "verified": false
+        }
+      ],
+      "notes": "Core Click functionality"
+    },
+    {
+      "query_id": "Q012",
+      "query_text": "how to create nested command groups in Click",
+      "category": "conceptual",
+      "target_repos": [
+        "pallets/click"
+      ],
+      "expected_results": [
+        {
+          "file_path": "src/click/core.py",
+          "function_or_class": "Group",
+          "relevance": 3,
+          "notes": "The Group class for nested commands",
+          "verified": false
+        },
+        {
+          "file_path": "src/click/decorators.py",
+          "function_or_class": "group",
+          "relevance": 2,
+          "notes": "Decorator to create a command group",
+          "verified": false
+        }
+      ],
+      "notes": "Tests nested structure concept in Click"
+    },
+    {
+      "query_id": "Q013",
+      "query_text": "parameter type validation and conversion in Click",
+      "category": "conceptual",
+      "target_repos": [
+        "pallets/click"
+      ],
+      "expected_results": [
+        {
+          "file_path": "src/click/types.py",
+          "function_or_class": "ParamType",
+          "relevance": 3,
+          "notes": "Base class for all parameter types",
+          "verified": false
+        },
+        {
+          "file_path": "src/click/types.py",
+          "function_or_class": "IntRange",
+          "relevance": 2,
+          "notes": "Example of a validated type with range checking",
+          "verified": false
+        }
+      ],
+      "notes": "Type system conceptual query"
+    },
+    {
+      "query_id": "Q014",
+      "query_text": "how Rich renders tables to the terminal",
+      "category": "conceptual",
+      "target_repos": [
+        "rich"
+      ],
+      "expected_results": [
+        {
+          "file_path": "rich/table.py",
+          "function_or_class": "Table",
+          "relevance": 3,
+          "notes": "Main Table renderable class",
+          "verified": false
+        },
+        {
+          "file_path": "rich/console.py",
+          "function_or_class": "Console.print",
+          "relevance": 2,
+          "notes": "Console print method renders renderables",
+          "verified": false
+        }
+      ],
+      "notes": "Core Rich rendering concept"
+    },
+    {
+      "query_id": "Q015",
+      "query_text": "syntax highlighting implementation for code blocks",
+      "category": "conceptual",
+      "target_repos": [
+        "rich"
+      ],
+      "expected_results": [
+        {
+          "file_path": "rich/syntax.py",
+          "function_or_class": "Syntax",
+          "relevance": 3,
+          "notes": "Syntax highlighting renderable using Pygments",
+          "verified": false
+        },
+        {
+          "file_path": "rich/highlighter.py",
+          "function_or_class": "Highlighter",
+          "relevance": 2,
+          "notes": "Base highlighter class",
+          "verified": false
+        }
+      ],
+      "notes": "Syntax highlighting conceptual query"
+    },
+    {
+      "query_id": "Q016",
+      "query_text": "progress bar with multiple tasks and live updating",
+      "category": "conceptual",
+      "target_repos": [
+        "rich"
+      ],
+      "expected_results": [
+        {
+          "file_path": "rich/progress.py",
+          "function_or_class": "Progress",
+          "relevance": 3,
+          "notes": "Main progress bar class",
+          "verified": false
+        },
+        {
+          "file_path": "rich/progress.py",
+          "function_or_class": "Task",
+          "relevance": 2,
+          "notes": "Task model for progress tracking",
+          "verified": false
+        },
+        {
+          "file_path": "rich/live.py",
+          "function_or_class": "Live",
+          "relevance": 2,
+          "notes": "Live display that progress builds on",
+          "verified": false
+        }
+      ],
+      "notes": "Tests multi-concept query: progress + live update"
+    },
+    {
+      "query_id": "Q017",
+      "query_text": "how to style text with colors and formatting",
+      "category": "conceptual",
+      "target_repos": [
+        "rich"
+      ],
+      "expected_results": [
+        {
+          "file_path": "rich/style.py",
+          "function_or_class": "Style",
+          "relevance": 3,
+          "notes": "Style class for text formatting",
+          "verified": false
+        },
+        {
+          "file_path": "rich/text.py",
+          "function_or_class": "Text",
+          "relevance": 2,
+          "notes": "Text renderable with style support",
+          "verified": false
+        },
+        {
+          "file_path": "rich/color.py",
+          "function_or_class": "Color",
+          "relevance": 2,
+          "notes": "Color representation class",
+          "verified": false
+        }
+      ],
+      "notes": "Broad styling concept"
+    },
+    {
+      "query_id": "Q018",
+      "query_text": "tree display for hierarchical data",
+      "category": "conceptual",
+      "target_repos": [
+        "rich"
+      ],
+      "expected_results": [
+        {
+          "file_path": "rich/tree.py",
+          "function_or_class": "Tree",
+          "relevance": 3,
+          "notes": "Tree renderable class",
+          "verified": false
+        }
+      ],
+      "notes": "Simple conceptual query for a specific renderable"
+    },
+    {
+      "query_id": "Q019",
+      "query_text": "automatic help text generation for CLI commands",
+      "category": "conceptual",
+      "target_repos": [
+        "pallets/click"
+      ],
+      "expected_results": [
+        {
+          "file_path": "src/click/core.py",
+          "function_or_class": "Command.get_help",
+          "relevance": 3,
+          "notes": "Generates help text for a command",
+          "verified": false
+        },
+        {
+          "file_path": "src/click/utils.py",
+          "function_or_class": "echo",
+          "relevance": 1,
+          "notes": "Used to output help text",
+          "verified": false
+        },
+        {
+          "file_path": "src/click/formatting.py",
+          "function_or_class": "HelpFormatter",
+          "relevance": 3,
+          "notes": "Formats help text output",
+          "verified": false
+        }
+      ],
+      "notes": "Tests help generation concept"
+    },
+    {
+      "query_id": "Q020",
+      "query_text": "markdown rendering to terminal with Rich",
+      "category": "conceptual",
+      "target_repos": [
+        "rich"
+      ],
+      "expected_results": [
+        {
+          "file_path": "rich/markdown.py",
+          "function_or_class": "Markdown",
+          "relevance": 3,
+          "notes": "Markdown renderable",
+          "verified": false
+        }
+      ],
+      "notes": "Simple conceptual for markdown rendering"
+    },
+    {
+      "query_id": "Q021",
+      "query_text": "how FastAPI handles file uploads",
+      "category": "conceptual",
+      "target_repos": [
+        "fastapi"
+      ],
+      "expected_results": [
+        {
+          "file_path": "fastapi/datastructures.py",
+          "function_or_class": "UploadFile",
+          "relevance": 3,
+          "notes": "UploadFile data structure for file uploads",
+          "verified": false
+        },
+        {
+          "file_path": "fastapi/params.py",
+          "function_or_class": "File",
+          "relevance": 2,
+          "notes": "File parameter marker",
+          "verified": false
+        }
+      ],
+      "notes": "File upload conceptual query"
+    },
+    {
+      "query_id": "Q022",
+      "query_text": "how to prompt user for input in Click",
+      "category": "conceptual",
+      "target_repos": [
+        "pallets/click"
+      ],
+      "expected_results": [
+        {
+          "file_path": "src/click/core.py",
+          "function_or_class": "Option.prompt_func",
+          "relevance": 2,
+          "notes": "Option prompt behavior",
+          "verified": false
+        },
+        {
+          "file_path": "src/click/termui.py",
+          "function_or_class": "prompt",
+          "relevance": 3,
+          "notes": "Terminal prompt function",
+          "verified": false
+        },
+        {
+          "file_path": "src/click/termui.py",
+          "function_or_class": "confirm",
+          "relevance": 2,
+          "notes": "Yes/no confirmation prompt",
+          "verified": false
+        }
+      ],
+      "notes": "User interaction conceptual query"
+    },
+    {
+      "query_id": "Q023",
+      "query_text": "exception rendering with traceback in Rich",
+      "category": "conceptual",
+      "target_repos": [
+        "rich"
+      ],
+      "expected_results": [
+        {
+          "file_path": "rich/traceback.py",
+          "function_or_class": "Traceback",
+          "relevance": 3,
+          "notes": "Traceback renderable with syntax highlighting",
+          "verified": false
+        },
+        {
+          "file_path": "rich/console.py",
+          "function_or_class": "Console.print_exception",
+          "relevance": 2,
+          "notes": "Console method for printing exceptions",
+          "verified": false
+        }
+      ],
+      "notes": "Exception/traceback rendering concept"
+    },
+    {
+      "query_id": "Q024",
+      "query_text": "response model and schema generation from Pydantic",
+      "category": "conceptual",
+      "target_repos": [
+        "fastapi"
+      ],
+      "expected_results": [
+        {
+          "file_path": "fastapi/utils.py",
+          "function_or_class": "generate_unique_id",
+          "relevance": 1,
+          "notes": "Utility for schema generation",
+          "verified": false
+        },
+        {
+          "file_path": "fastapi/routing.py",
+          "function_or_class": "APIRoute",
+          "relevance": 2,
+          "notes": "Route stores response_model and generates schema",
+          "verified": false
+        },
+        {
+          "file_path": "fastapi/openapi/utils.py",
+          "function_or_class": "get_openapi",
+          "relevance": 2,
+          "notes": "Generates full OpenAPI schema including response models",
+          "verified": false
+        }
+      ],
+      "notes": "Response model schema generation"
+    },
+    {
+      "query_id": "Q025",
+      "query_text": "layout and panel system for terminal UI",
+      "category": "conceptual",
+      "target_repos": [
+        "rich"
+      ],
+      "expected_results": [
+        {
+          "file_path": "rich/panel.py",
+          "function_or_class": "Panel",
+          "relevance": 3,
+          "notes": "Panel renderable with borders",
+          "verified": false
+        },
+        {
+          "file_path": "rich/layout.py",
+          "function_or_class": "Layout",
+          "relevance": 3,
+          "notes": "Layout system for splitting terminal into regions",
+          "verified": false
+        },
+        {
+          "file_path": "rich/columns.py",
+          "function_or_class": "Columns",
+          "relevance": 2,
+          "notes": "Column-based layout",
+          "verified": false
+        }
+      ],
+      "notes": "Layout/panel system conceptual"
+    },
+    {
+      "query_id": "Q026",
+      "query_text": "find the APIRouter class",
+      "category": "navigational",
+      "target_repos": [
+        "fastapi"
+      ],
+      "expected_results": [
+        {
+          "file_path": "fastapi/routing.py",
+          "function_or_class": "APIRouter",
+          "relevance": 3,
+          "notes": "Direct navigational target",
+          "verified": false
+        }
+      ],
+      "notes": "Direct class lookup"
+    },
+    {
+      "query_id": "Q027",
+      "query_text": "where is the Depends class defined",
+      "category": "navigational",
+      "target_repos": [
+        "fastapi"
+      ],
+      "expected_results": [
+        {
+          "file_path": "fastapi/params.py",
+          "function_or_class": "Depends",
+          "relevance": 3,
+          "notes": "Depends class definition",
+          "verified": false
+        }
+      ],
+      "notes": "Exact class definition lookup"
+    },
+    {
+      "query_id": "Q028",
+      "query_text": "def jsonable_encoder",
+      "category": "navigational",
+      "target_repos": [
+        "fastapi"
+      ],
+      "expected_results": [
+        {
+          "file_path": "fastapi/encoders.py",
+          "function_or_class": "jsonable_encoder",
+          "relevance": 3,
+          "notes": "Exact function definition",
+          "verified": false
+        }
+      ],
+      "notes": "Exact function name search"
+    },
+    {
+      "query_id": "Q029",
+      "query_text": "fastapi/security/oauth2.py",
+      "category": "navigational",
+      "target_repos": [
+        "fastapi"
+      ],
+      "expected_results": [
+        {
+          "file_path": "fastapi/security/oauth2.py",
+          "function_or_class": "OAuth2PasswordBearer",
+          "relevance": 3,
+          "notes": "File path navigational query",
+          "verified": false
+        }
+      ],
+      "notes": "Direct file path lookup \u2014 tests BM25 on file_path field"
+    },
+    {
+      "query_id": "Q030",
+      "query_text": "class HTTPException",
+      "category": "navigational",
+      "target_repos": [
+        "fastapi"
+      ],
+      "expected_results": [
+        {
+          "file_path": "fastapi/exceptions.py",
+          "function_or_class": "HTTPException",
+          "relevance": 3,
+          "notes": "FastAPI HTTPException",
+          "verified": false
+        }
+      ],
+      "notes": "Class keyword search"
+    },
+    {
+      "query_id": "Q031",
+      "query_text": "find the Group class in Click",
+      "category": "navigational",
+      "target_repos": [
+        "pallets/click"
+      ],
+      "expected_results": [
+        {
+          "file_path": "src/click/core.py",
+          "function_or_class": "Group",
+          "relevance": 3,
+          "notes": "Group class for nested commands",
+          "verified": false
+        }
+      ],
+      "notes": "Class lookup in Click"
+    },
+    {
+      "query_id": "Q032",
+      "query_text": "where is ParamType defined",
+      "category": "navigational",
+      "target_repos": [
+        "pallets/click"
+      ],
+      "expected_results": [
+        {
+          "file_path": "src/click/types.py",
+          "function_or_class": "ParamType",
+          "relevance": 3,
+          "notes": "Base param type class",
+          "verified": false
+        }
+      ],
+      "notes": "Exact class definition in Click"
+    },
+    {
+      "query_id": "Q033",
+      "query_text": "src/click/decorators.py",
+      "category": "navigational",
+      "target_repos": [
+        "pallets/click"
+      ],
+      "expected_results": [
+        {
+          "file_path": "src/click/decorators.py",
+          "function_or_class": "command",
+          "relevance": 3,
+          "notes": "Decorators module with command/option/argument decorators",
+          "verified": false
+        }
+      ],
+      "notes": "File path search in Click"
+    },
+    {
+      "query_id": "Q034",
+      "query_text": "def echo",
+      "category": "navigational",
+      "target_repos": [
+        "pallets/click"
+      ],
+      "expected_results": [
+        {
+          "file_path": "src/click/utils.py",
+          "function_or_class": "echo",
+          "relevance": 3,
+          "notes": "Click's echo function",
+          "verified": false
+        }
+      ],
+      "notes": "Function name search"
+    },
+    {
+      "query_id": "Q035",
+      "query_text": "find the Console class in Rich",
+      "category": "navigational",
+      "target_repos": [
+        "rich"
+      ],
+      "expected_results": [
+        {
+          "file_path": "rich/console.py",
+          "function_or_class": "Console",
+          "relevance": 3,
+          "notes": "Main Console class",
+          "verified": false
+        }
+      ],
+      "notes": "Core Rich class lookup"
+    },
+    {
+      "query_id": "Q036",
+      "query_text": "class Table in rich/table.py",
+      "category": "navigational",
+      "target_repos": [
+        "rich"
+      ],
+      "expected_results": [
+        {
+          "file_path": "rich/table.py",
+          "function_or_class": "Table",
+          "relevance": 3,
+          "notes": "Table renderable class",
+          "verified": false
+        }
+      ],
+      "notes": "Class + file path navigational"
+    },
+    {
+      "query_id": "Q037",
+      "query_text": "where is the Style class defined",
+      "category": "navigational",
+      "target_repos": [
+        "rich"
+      ],
+      "expected_results": [
+        {
+          "file_path": "rich/style.py",
+          "function_or_class": "Style",
+          "relevance": 3,
+          "notes": "Style class definition",
+          "verified": false
+        }
+      ],
+      "notes": "Class definition lookup in Rich"
+    },
+    {
+      "query_id": "Q038",
+      "query_text": "def render in rich/text.py",
+      "category": "navigational",
+      "target_repos": [
+        "rich"
+      ],
+      "expected_results": [
+        {
+          "file_path": "rich/text.py",
+          "function_or_class": "Text.render",
+          "relevance": 3,
+          "notes": "Text render method",
+          "verified": false
+        }
+      ],
+      "notes": "Method-level navigational query"
+    },
+    {
+      "query_id": "Q039",
+      "query_text": "rich/progress.py",
+      "category": "navigational",
+      "target_repos": [
+        "rich"
+      ],
+      "expected_results": [
+        {
+          "file_path": "rich/progress.py",
+          "function_or_class": "Progress",
+          "relevance": 3,
+          "notes": "Progress module file path lookup",
+          "verified": false
+        }
+      ],
+      "notes": "File path lookup in Rich"
+    },
+    {
+      "query_id": "Q040",
+      "query_text": "class BackgroundTasks in FastAPI",
+      "category": "navigational",
+      "target_repos": [
+        "fastapi"
+      ],
+      "expected_results": [
+        {
+          "file_path": "fastapi/background.py",
+          "function_or_class": "BackgroundTasks",
+          "relevance": 3,
+          "notes": "BackgroundTasks class",
+          "verified": false
+        }
+      ],
+      "notes": "Navigational for specific class"
+    },
+    {
+      "query_id": "Q041",
+      "query_text": "find HelpFormatter class",
+      "category": "navigational",
+      "target_repos": [
+        "pallets/click"
+      ],
+      "expected_results": [
+        {
+          "file_path": "src/click/formatting.py",
+          "function_or_class": "HelpFormatter",
+          "relevance": 3,
+          "notes": "Help formatter class in Click",
+          "verified": false
+        }
+      ],
+      "notes": "Specific class lookup"
+    },
+    {
+      "query_id": "Q042",
+      "query_text": "def get_openapi",
+      "category": "navigational",
+      "target_repos": [
+        "fastapi"
+      ],
+      "expected_results": [
+        {
+          "file_path": "fastapi/openapi/utils.py",
+          "function_or_class": "get_openapi",
+          "relevance": 3,
+          "notes": "OpenAPI schema generation function",
+          "verified": false
+        }
+      ],
+      "notes": "Exact function name navigational"
+    },
+    {
+      "query_id": "Q043",
+      "query_text": "find Highlighter base class",
+      "category": "navigational",
+      "target_repos": [
+        "rich"
+      ],
+      "expected_results": [
+        {
+          "file_path": "rich/highlighter.py",
+          "function_or_class": "Highlighter",
+          "relevance": 3,
+          "notes": "Base highlighter class",
+          "verified": false
+        }
+      ],
+      "notes": "Navigational for base class"
+    },
+    {
+      "query_id": "Q044",
+      "query_text": "files that import Depends from fastapi",
+      "category": "dependency",
+      "target_repos": [
+        "fastapi"
+      ],
+      "expected_results": [
+        {
+          "file_path": "fastapi/routing.py",
+          "function_or_class": "APIRoute",
+          "relevance": 3,
+          "notes": "routing.py imports and uses Depends heavily",
+          "verified": false
+        },
+        {
+          "file_path": "fastapi/dependencies/utils.py",
+          "function_or_class": "solve_dependencies",
+          "relevance": 2,
+          "notes": "Core dependency resolver uses Depends",
+          "verified": false
+        }
+      ],
+      "notes": "Import tracking for Depends class"
+    },
+    {
+      "query_id": "Q045",
+      "query_text": "what modules use the Request object",
+      "category": "dependency",
+      "target_repos": [
+        "fastapi"
+      ],
+      "expected_results": [
+        {
+          "file_path": "fastapi/routing.py",
+          "function_or_class": "APIRoute",
+          "relevance": 3,
+          "notes": "Routing uses Request extensively",
+          "verified": false
+        },
+        {
+          "file_path": "fastapi/dependencies/utils.py",
+          "function_or_class": "solve_dependencies",
+          "relevance": 2,
+          "notes": "Dependency resolution accesses request",
+          "verified": false
+        },
+        {
+          "file_path": "fastapi/exception_handlers.py",
+          "function_or_class": "http_exception_handler",
+          "relevance": 2,
+          "notes": "Exception handlers receive Request",
+          "verified": false
+        }
+      ],
+      "notes": "Dependency query for Request object usage"
+    },
+    {
+      "query_id": "Q046",
+      "query_text": "modules that import from starlette",
+      "category": "dependency",
+      "target_repos": [
+        "fastapi"
+      ],
+      "expected_results": [
+        {
+          "file_path": "fastapi/applications.py",
+          "function_or_class": "FastAPI",
+          "relevance": 2,
+          "notes": "FastAPI extends Starlette app",
+          "verified": false
+        },
+        {
+          "file_path": "fastapi/routing.py",
+          "function_or_class": "APIRouter",
+          "relevance": 2,
+          "notes": "Routing builds on Starlette routing",
+          "verified": false
+        },
+        {
+          "file_path": "fastapi/responses.py",
+          "function_or_class": "JSONResponse",
+          "relevance": 2,
+          "notes": "Re-exports Starlette response classes",
+          "verified": false
+        }
+      ],
+      "notes": "Cross-package dependency query"
+    },
+    {
+      "query_id": "Q047",
+      "query_text": "what uses the Context object in Click",
+      "category": "dependency",
+      "target_repos": [
+        "pallets/click"
+      ],
+      "expected_results": [
+        {
+          "file_path": "src/click/core.py",
+          "function_or_class": "Command.invoke",
+          "relevance": 3,
+          "notes": "Commands invoke with Context",
+          "verified": false
+        },
+        {
+          "file_path": "src/click/decorators.py",
+          "function_or_class": "pass_context",
+          "relevance": 3,
+          "notes": "Decorator to pass context to callback",
+          "verified": false
+        },
+        {
+          "file_path": "src/click/globals.py",
+          "function_or_class": "get_current_context",
+          "relevance": 2,
+          "notes": "Global context accessor",
+          "verified": false
+        }
+      ],
+      "notes": "Context usage tracking in Click"
+    },
+    {
+      "query_id": "Q048",
+      "query_text": "files that import BaseCommand",
+      "category": "dependency",
+      "target_repos": [
+        "pallets/click"
+      ],
+      "expected_results": [
+        {
+          "file_path": "src/click/core.py",
+          "function_or_class": "Command",
+          "relevance": 3,
+          "notes": "Command extends BaseCommand in same module",
+          "verified": false
+        },
+        {
+          "file_path": "src/click/decorators.py",
+          "function_or_class": "command",
+          "relevance": 2,
+          "notes": "Decorators reference command classes",
+          "verified": false
+        }
+      ],
+      "notes": "Import tracking for base class"
+    },
+    {
+      "query_id": "Q049",
+      "query_text": "callers of Console.print in Rich",
+      "category": "dependency",
+      "target_repos": [
+        "rich"
+      ],
+      "expected_results": [
+        {
+          "file_path": "rich/pretty.py",
+          "function_or_class": "pprint",
+          "relevance": 2,
+          "notes": "Pretty print uses Console.print",
+          "verified": false
+        },
+        {
+          "file_path": "rich/traceback.py",
+          "function_or_class": "install",
+          "relevance": 2,
+          "notes": "Traceback installs a console print hook",
+          "verified": false
+        }
+      ],
+      "notes": "Call-site dependency query"
+    },
+    {
+      "query_id": "Q050",
+      "query_text": "what imports RenderableType",
+      "category": "dependency",
+      "target_repos": [
+        "rich"
+      ],
+      "expected_results": [
+        {
+          "file_path": "rich/console.py",
+          "function_or_class": "Console",
+          "relevance": 2,
+          "notes": "Console uses RenderableType extensively",
+          "verified": false
+        },
+        {
+          "file_path": "rich/text.py",
+          "function_or_class": "Text",
+          "relevance": 2,
+          "notes": "Text implements RenderableType",
+          "verified": false
+        },
+        {
+          "file_path": "rich/panel.py",
+          "function_or_class": "Panel",
+          "relevance": 2,
+          "notes": "Panel wraps a RenderableType",
+          "verified": false
+        }
+      ],
+      "notes": "Type dependency tracking in Rich"
+    },
+    {
+      "query_id": "Q051",
+      "query_text": "modules that depend on the Style class",
+      "category": "dependency",
+      "target_repos": [
+        "rich"
+      ],
+      "expected_results": [
+        {
+          "file_path": "rich/text.py",
+          "function_or_class": "Text",
+          "relevance": 3,
+          "notes": "Text heavily uses Style for formatting",
+          "verified": false
+        },
+        {
+          "file_path": "rich/table.py",
+          "function_or_class": "Table",
+          "relevance": 2,
+          "notes": "Table uses Style for borders and cells",
+          "verified": false
+        },
+        {
+          "file_path": "rich/console.py",
+          "function_or_class": "Console",
+          "relevance": 2,
+          "notes": "Console resolves and applies styles",
+          "verified": false
+        }
+      ],
+      "notes": "Style dependency chain in Rich"
+    },
+    {
+      "query_id": "Q052",
+      "query_text": "where is click.testing used",
+      "category": "dependency",
+      "target_repos": [
+        "pallets/click"
+      ],
+      "expected_results": [
+        {
+          "file_path": "src/click/testing.py",
+          "function_or_class": "CliRunner",
+          "relevance": 3,
+          "notes": "CliRunner for testing CLI commands",
+          "verified": false
+        }
+      ],
+      "notes": "Testing utility dependency query"
+    },
+    {
+      "query_id": "Q053",
+      "query_text": "what uses the jsonable_encoder function",
+      "category": "dependency",
+      "target_repos": [
+        "fastapi"
+      ],
+      "expected_results": [
+        {
+          "file_path": "fastapi/routing.py",
+          "function_or_class": "APIRoute",
+          "relevance": 2,
+          "notes": "Routing uses jsonable_encoder for response serialization",
+          "verified": false
+        },
+        {
+          "file_path": "fastapi/encoders.py",
+          "function_or_class": "jsonable_encoder",
+          "relevance": 3,
+          "notes": "Definition site",
+          "verified": false
+        }
+      ],
+      "notes": "Function usage tracking"
+    },
+    {
+      "query_id": "Q054",
+      "query_text": "files that import from rich.text",
+      "category": "dependency",
+      "target_repos": [
+        "rich"
+      ],
+      "expected_results": [
+        {
+          "file_path": "rich/console.py",
+          "function_or_class": "Console",
+          "relevance": 2,
+          "notes": "Console imports Text for rendering",
+          "verified": false
+        },
+        {
+          "file_path": "rich/markdown.py",
+          "function_or_class": "Markdown",
+          "relevance": 2,
+          "notes": "Markdown uses Text for styled output",
+          "verified": false
+        },
+        {
+          "file_path": "rich/table.py",
+          "function_or_class": "Table",
+          "relevance": 2,
+          "notes": "Table uses Text for cell content",
+          "verified": false
+        }
+      ],
+      "notes": "Module-level import tracking"
+    },
+    {
+      "query_id": "Q055",
+      "query_text": "what imports Option from click",
+      "category": "dependency",
+      "target_repos": [
+        "pallets/click"
+      ],
+      "expected_results": [
+        {
+          "file_path": "src/click/decorators.py",
+          "function_or_class": "option",
+          "relevance": 3,
+          "notes": "option decorator creates Option instances",
+          "verified": false
+        },
+        {
+          "file_path": "src/click/core.py",
+          "function_or_class": "Command",
+          "relevance": 2,
+          "notes": "Command processes Option params",
+          "verified": false
+        }
+      ],
+      "notes": "Import dependency for Option class"
+    }
+  ]
+}
