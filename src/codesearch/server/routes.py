@@ -182,7 +182,7 @@ async def search(
             embedder_cls = EMBEDDER_REGISTRY.get(cfg.embedder.model_id)
             if embedder_cls:
                 embedder = embedder_cls(cfg.embedder)
-                query_vector = embedder.embed([q])[0]
+                query_vector = embedder.embed_single(q, f"query:{q}")
     except Exception:
         pass
 
@@ -278,7 +278,7 @@ async def search_compare(
         embedder_cls = EMBEDDER_REGISTRY.get(cfg.embedder.model_id)
         if embedder_cls:
             embedder = embedder_cls(cfg.embedder)
-            query_vector = embedder.embed([q])[0]
+            query_vector = embedder.embed_single(q, f"query:{q}")
     except Exception:
         pass
 

@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from codesearch.server.routes import router as search_router
 from codesearch.server.pipeline_routes import router as pipeline_router
 from codesearch.server.eval_routes import router as eval_router
+from codesearch.server.data_routes import router as data_router
 
 # ---------------------------------------------------------------------------
 # Application state — populated during lifespan
@@ -91,6 +92,7 @@ def create_app() -> FastAPI:
     app.include_router(search_router, prefix="/api")
     app.include_router(pipeline_router, prefix="/api/pipeline")
     app.include_router(eval_router, prefix="/api/eval")
+    app.include_router(data_router, prefix="/api")
 
     # Top-level health endpoint
     @app.get("/api/health")
@@ -108,7 +110,50 @@ def create_app() -> FastAPI:
             return {"error": {"code": "DATABASE_ERROR", "message": "No database configured"}}
         return db.get_stats()
 
+    # --- Serve frontend SPA (production mode) ---
+    _mount_frontend(app)
+
     return app
+
+
+def _mount_frontend(app: FastAPI) -> None:
+    """Mount the built React frontend as static files with SPA catch-all."""
+    import os
+    from pathlib import Path
+
+    # Look for frontend dist relative to project root
+    frontend_dist = os.environ.get("FRONTEND_DIST", None)
+    if frontend_dist is None:
+        # Try common locations
+        candidates = [
+            Path(__file__).resolve().parents[3] / "frontend" / "dist",
+            Path.cwd() / "frontend" / "dist",
+        ]
+        for c in candidates:
+            if c.exists() and (c / "index.html").exists():
+                frontend_dist = str(c)
+                break
+
+    if frontend_dist and Path(frontend_dist).exists():
+        from fastapi.staticfiles import StaticFiles
+        from fastapi.responses import FileResponse
+
+        # Mount static assets (JS, CSS, images)
+        assets_dir = Path(frontend_dist) / "assets"
+        if assets_dir.exists():
+            app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="frontend-assets")
+
+        # SPA catch-all: serve index.html for all non-API routes
+        @app.get("/{path:path}")
+        async def spa_catch_all(path: str):
+            # Don't intercept /api routes
+            if path.startswith("api"):
+                from fastapi import HTTPException
+                raise HTTPException(404)
+            file_path = Path(frontend_dist) / path
+            if file_path.exists() and file_path.is_file():
+                return FileResponse(str(file_path))
+            return FileResponse(str(Path(frontend_dist) / "index.html"))
 
 
 def _init_db(cfg: Any):
@@ -134,3 +179,7 @@ def _init_db(cfg: Any):
         return store
     except ImportError:
         return None
+
+
+# Module-level app instance for uvicorn (e.g., `uvicorn codesearch.server.app:app`)
+app = create_app()
