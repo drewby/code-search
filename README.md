@@ -1,115 +1,99 @@
-# Code Search
+# Code Search — Experimentation Workbench
 
-Embedding-powered semantic code search with hybrid retrieval, code-aware chunking, and a built-in evaluation harness.
+A learning and experimentation project for exploring code search techniques: embeddings, retrieval strategies, chunking, enrichment, and ranking. This is **not** a production system — it's a workbench for running controlled experiments and capturing what works.
 
-## Features
+The goal: make it trivially easy to change one thing in the retrieval pipeline, measure the impact, and record what you learned.
 
-- **Hybrid search** — combines vector similarity with keyword matching (RRF fusion)
-- **Code-aware chunking** — tree-sitter-based function-level splitting that respects AST boundaries
-- **Summary enrichment** — LLM-generated natural-language descriptions of code chunks for conceptual retrieval
-- **Cross-encoder reranking** — optional reranker stage for precision improvement
-- **Pluggable embedders** — OpenAI, Azure OpenAI, or bring your own
-- **Evaluation harness** — MRR/NDCG metrics with a curated dataset for measuring retrieval quality
-- **Experiment framework** — run controlled experiments, track configs, compare results
-- **Dashboard UI** — React frontend with pipeline status, search, eval results, and data explorer
-- **Local-first** — SQLite storage, runs entirely on your machine; Azure is optional
+## Getting Started
+
+The repo includes a [dev container](.devcontainer/devcontainer.json) with all dependencies pre-installed (Python, Node, `just`, `uv`, Azure CLI). Open it in **GitHub Codespaces** or **VS Code Dev Containers** for the fastest path — no local setup needed.
+
+```bash
+just setup    # Install Python deps into virtualenv
+just run      # Start dashboard on port 8000
+```
+
+Then configure your API key:
+
+```bash
+cp .env.example .env
+# Set AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_API_KEY (or OPENAI_API_KEY)
+```
+
+Open `http://localhost:8000`, go to the Pipeline page, and click **Run Pipeline**. It will index the sample repos (pallets/click, tiangolo/fastapi), and you can watch progress in real time. Once indexing finishes, you can search, run eval, and explore the data — all from the UI.
+
+> **CLI alternative:** `just smoke` does the same indexing from the command line if you prefer.
+
+<details>
+<summary>Running without the dev container</summary>
+
+You'll need Python 3.12+, Node.js 18+, and [just](https://github.com/casey/just) installed locally.
+
+</details>
 
 ## Architecture
 
-The system follows a pipeline architecture with swappable strategy interfaces at each stage:
+The system follows a pipeline with swappable strategy interfaces at each stage:
 
 ```
 Sync → Chunk → Enrich → Embed → Index → Retrieve → Rank
 ```
 
-Each stage is independently configurable via YAML. See [docs/plan/architecture.md](docs/plan/architecture.md) for full details.
+Each stage is independently configurable via YAML. Swap out one piece, keep everything else the same, measure the difference. See [docs/plan/architecture.md](docs/plan/architecture.md) for full details.
 
-## Getting Started
+## Running Experiments
 
-### Prerequisites
+This is the core of the project. Each experiment is a self-contained Python script that:
 
-- Python 3.12+
-- Node.js 18+ (for the frontend)
-- [just](https://github.com/casey/just) task runner
-- An OpenAI API key **or** Azure OpenAI endpoint
+1. States a **hypothesis** (what you think will improve and why)
+2. Configures a **pipeline variant** (change one thing vs the baseline)
+3. Runs the pipeline + **evaluation harness** (MRR, NDCG, Recall)
+4. **Compares metrics** against the baseline or previous experiment
+5. **Records results** in the DB (visible in the dashboard)
 
-### Install
+### Existing experiments
 
-```bash
-git clone https://github.com/your-org/code-search.git
-cd code-search
+| Experiment | What it tests | Script |
+|---|---|---|
+| EXP-6 | LLM summary enrichment — do NL descriptions of code chunks improve conceptual recall? | `experiments/exp6_summary_enrichment.py` |
+| EXP-7 | Code-aware cross-encoder — does a code-trained reranker beat a general-purpose one? | `experiments/exp7_code_reranker.py` |
 
-# Create virtualenv and install dependencies
-just setup
-
-# Install frontend dependencies
-cd frontend && npm install && cd ..
-```
-
-### Configure
+Run an experiment:
 
 ```bash
-cp .env.example .env
-# Edit .env — set OPENAI_API_KEY (or Azure OpenAI vars)
+source .env && python3 experiments/exp6_summary_enrichment.py
 ```
 
-### Run
+### Adding a new experiment
 
-```bash
-# Index sample repos (pallets/click, tiangolo/fastapi)
-just smoke
+1. **Create the script:** `experiments/exp{N}_{name}.py`
 
-# Start the dashboard (API + frontend on port 8000)
-just run
+   Follow the pattern from exp6/exp7:
+   - Docstring with hypothesis, changes vs baseline, expected outcome
+   - Load config → run pipeline → run eval → compare metrics → record to DB
 
-# Start frontend dev server with HMR (port 5173)
-just frontend
-```
+2. **Create a config:** `configs/exp{N}-{name}.yaml`
 
-### Verify
+   Copy an existing config (e.g., `configs/exp-summary-enrichment.yaml`) and change only the thing you're testing. This keeps experiments comparable.
 
-```bash
-# Run evaluation harness
-just eval
+3. **Run pipeline + eval:**
 
-# Run tests
-just test
-```
+   ```bash
+   source .env && python3 experiments/exp{N}_{name}.py
+   ```
 
-## Task Runner
+   The script handles everything: indexing, evaluation, comparison, and recording.
 
-All commands are managed via `just`. Run `just --list` for the full list.
+4. **Write a report:** `experiments/reports/exp{N}-report.md`
 
-| Command | Description |
-|---------|-------------|
-| `just run` | Start dashboard on port 8000 |
-| `just stop` | Stop the dashboard |
-| `just smoke` | Run smoke-test indexing pipeline |
-| `just index` | Run indexing with current config |
-| `just eval` | Run the evaluation harness |
-| `just test` | Run pytest |
-| `just lint` | Run ruff linter |
-| `just fmt` | Format code with ruff |
-| `just frontend` | Vite dev server (HMR, port 5173) |
-| `just setup` | Install/sync Python dependencies |
-| `just status` | Show dashboard and data status |
+   Document what you found — did the hypothesis hold? What surprised you? What would you try next?
 
-## Deploy to Azure
+### What makes a good experiment
 
-Infrastructure is defined in Bicep templates under `infra/`:
-
-```bash
-# Deploy foundation resources
-az deployment group create \
-  --resource-group rg-codesearch-dev \
-  --template-file infra/main.bicep \
-  --parameters infra/main.bicepparam
-
-# Collect env vars from deployed infra
-just collect-env
-```
-
-See [docs/plan/infrastructure.md](docs/plan/infrastructure.md) for resource details.
+- **Change one thing.** If you change the chunker AND the ranker, you won't know which one helped.
+- **Use the same eval dataset.** The dataset in `eval/dataset.json` is the consistent benchmark.
+- **Compare to a known baseline.** EXP-6 compares to the raw BM25 baseline; EXP-7 compares to EXP-6.
+- **Record it.** The experiment is tracked in the DB and shows up in the dashboard's Experiments page.
 
 ## Configuration
 
@@ -119,8 +103,8 @@ YAML config files live in `configs/`. Each config specifies repos, chunking stra
 |--------|---------|
 | `smoke-test.yaml` | Default — indexes sample repos for quick testing |
 | `local-default.yaml` | Clean template for fresh runs |
-| `exp-summary-enrichment.yaml` | Summary enrichment experiment |
-| `exp7-code-reranker.yaml` | Cross-encoder reranking experiment |
+| `exp-summary-enrichment.yaml` | Summary enrichment experiment config |
+| `exp7-code-reranker.yaml` | Cross-encoder reranking experiment config |
 
 Pass a config to any command: `just run configs/local-default.yaml`
 
@@ -134,33 +118,66 @@ src/codesearch/       # Core library
   search/             # Retrieval and ranking
   server/             # FastAPI backend + API routes
   eval/               # Evaluation harness (MRR, NDCG)
-  index/              # Index writers (SQLite, Azure AI Search)
+  index/              # Index writers (SQLite)
 configs/              # Pipeline configuration files
 experiments/          # Experiment scripts and reports
 frontend/             # React + Vite dashboard UI
 eval/                 # Evaluation dataset
-infra/                # Azure Bicep templates
+infra/                # Azure Bicep templates (optional)
 docs/plan/            # Design documents
 ```
 
-## Experiments
+## Task Runner
 
-The `experiments/` directory contains reproducible experiment scripts that test specific retrieval improvements:
+All commands via `just`. Run `just --list` for the full list.
 
-- **exp6** — Summary enrichment (LLM-generated descriptions)
-- **exp7** — Cross-encoder reranking
+### Core commands
 
-Each experiment produces a report in `experiments/reports/`. See [docs/plan/experiments.md](docs/plan/experiments.md) for the experiment framework.
+| Command | Description |
+|---------|-------------|
+| `just setup` | Install/sync Python dependencies |
+| `just smoke` | Run smoke-test indexing pipeline |
+| `just run` | Start dashboard on port 8000 |
+| `just stop` | Stop the dashboard |
+| `just eval` | Run the evaluation harness |
+| `just status` | Show dashboard and data status |
 
-## Contributing
+### Development commands
 
-1. Fork the repo and create a feature branch
-2. Run `just setup` to install dependencies
-3. Make your changes with tests
-4. Run `just lint` and `just test`
-5. Submit a pull request
+| Command | Description |
+|---------|-------------|
+| `just frontend` | Vite dev server with HMR (port 5173) |
+| `just index` | Run indexing with current config |
+| `just test` | Run pytest |
+| `just lint` | Run ruff linter |
+| `just fmt` | Format code with ruff |
 
-Please keep PRs focused on a single change. For larger features, open an issue first to discuss.
+## Development
+
+If you're working on the React dashboard UI:
+
+```bash
+just frontend    # Starts Vite dev server on port 5173 with HMR
+```
+
+The frontend proxies API calls to the backend on port 8000, so run `just run` in another terminal first.
+
+## Deploy to Azure (Optional)
+
+Infrastructure is defined in Bicep under `infra/`. This is entirely optional — the project works fully locally with SQLite.
+
+```bash
+az deployment group create \
+  --resource-group rg-codesearch-dev \
+  --template-file infra/main.bicep \
+  --parameters infra/main.bicepparam
+```
+
+See [docs/plan/infrastructure.md](docs/plan/infrastructure.md) for details.
+
+---
+
+This is a learning project — fork it, experiment, share what you find.
 
 ## License
 
