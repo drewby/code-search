@@ -12,6 +12,9 @@ How to decide who handles what.
 | Cross-team coordination | Dallas | Pipeline ↔ search alignment, evaluation dataset readiness |
 | Search & retrieval | Kane | Query processing, hybrid search, RRF fusion, reranking, search quality metrics |
 | Evaluation & ranking | Kane | MRR/NDCG measurement, shadow indexing, A/B comparisons |
+| **Experiment research** | Kane | "What should we try next?", experiment candidates, hypothesis ranking. **Skill:** `.squad/skills/experiment-research/` |
+| **Experiment execution** | Parker | Config creation, implementation, running pipelines, eval. **Skill:** `.squad/skills/experiment-execution/` |
+| **Experiment analysis** | Kane | Interpret metrics, write reports, recommend next steps. **Skill:** `.squad/skills/experiment-execution/` (Phase 4) |
 | Ingestion pipeline | Parker | Webhook processing, git-diff detection, tree-sitter chunking, embedding integration |
 | Index freshness & cost | Parker | Incremental updates, chunk-hash dedup, batch embedding calls |
 | API & backend | Lambert | Auth, tenant isolation, permission filtering, rate limiting, query API |

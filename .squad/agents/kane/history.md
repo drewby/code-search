@@ -136,3 +136,10 @@
 **Verification:** Test case with 5 relevant chunks but only 2 in ideal list now produces NDCG@10 = 0.816 (was >1.0 before).
 
 **Key insight:** When ground truth is at a coarser granularity (file) than retrieval (chunk), the ideal set must be dynamically expanded to include discovered relevances. This is standard practice in IR when relevance judgments are incomplete (unjudged-as-relevant pooling).
+
+### 2026-06-30 — EXP-7: Code-Aware Cross-Encoder (REJECTED)
+
+**Result:** mxbai-rerank-base-v2 produced MRR 0.1506 (+4% vs EXP-6) but catastrophic Recall@10 regression (0.4606, -34.8%). NDCG@10 also dropped 14.4%.
+**Root cause:** The model's scoring distribution is very different from ms-marco — it aggressively rescores code chunks and pushes many relevant results below the top-10 cutoff. Being "code-aware" doesn't help if the model wasn't trained on code relevance judgments.
+**Decision:** Keep ms-marco-MiniLM-L-6-v2. Focus shifts to improving fusion (weighted RRF) or embedding quality rather than reranker swaps.
+**Key insight:** For code search, a smaller model trained on web passages (ms-marco) still outperforms larger general rerankers because it at least preserves the ordering from hybrid retrieval. The reranker should help precision without destroying recall.

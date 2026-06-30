@@ -48,3 +48,11 @@
   - Server gracefully degrades: if retriever/ranker modules aren't available yet, health endpoint still works, pipeline/eval endpoints return 503.
 - **Dependencies on Parker:** `codesearch.config.load_config()`, `codesearch.pipeline.run_pipeline()`, `codesearch.local_db.SQLiteMetadataStore`
 - **Dependencies on Kane:** `codesearch.search.create_retriever()`, `codesearch.search.create_ranker()`, `codesearch.eval.EvalHarness`
+
+### 2026-06-29 — Data Explorer Facets Endpoint & node_type Filter
+
+- Added `GET /api/chunks/facets` endpoint returning distinct `repos`, `languages`, and `node_types` for frontend dropdown filters.
+- Added `node_type` query parameter to `GET /api/chunks` — exact match filter, same pattern as `language`.
+- Facets endpoint registered *before* `/chunks/{chunk_id}` to avoid FastAPI path conflicts (specific routes before parameterized).
+- `FacetsResponse` Pydantic model added. `node_types` excludes NULL values per requirement.
+- All queries use parameterized placeholders — no injection risk.

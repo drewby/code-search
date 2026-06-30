@@ -28,3 +28,13 @@
 - **New API dependencies identified:** 5 new endpoints needed from Lambert — `POST /api/pipeline/run`, `GET /api/pipeline/status`, `GET /api/pipeline/logs`, `POST /api/pipeline/cancel`, `GET /api/pipeline/strategies`. These are significant new backend work.
 - **Key design decision:** Polling (2-3s) for pipeline progress over WebSocket for MVP simplicity. WebSocket is a Phase 4 enhancement.
 - **Phasing impact:** Added Phase 3.5 (Weeks 7-9) for pipeline UI work, between the existing Phase 3 and Phase 4.
+
+### 2026-06-29 — Data Explorer Multi-Select Filters & Enrichment Display
+
+- Replaced plain text filter inputs with `MultiSelectDropdown` components fed by `/api/chunks/facets`.
+- Created reusable `MultiSelectDropdown` component (`frontend/src/components/MultiSelectDropdown.tsx`) — typeahead filtering, checkbox multi-select, pill display, outside-click close, dark-theme styling.
+- Added Repo, Language, and Type (node_type) filter dropdowns. Multi-selected values sent as comma-separated strings to backend.
+- Added `fetchFacets()` to `api.ts` calling `GET /api/chunks/facets` → `{ repos, languages, node_types }`.
+- Updated `Chunk` interface with `enrichments?: ChunkEnrichment[]` and added `node_type` to `fetchChunks` params.
+- Detail panel now renders enrichments (type badge, field label, model attribution, text content) when present.
+- **Dependency on Lambert:** Backend needs to support comma-separated multi-value params for `repo`, `language`, `node_type` and expose `GET /api/chunks/facets`.
