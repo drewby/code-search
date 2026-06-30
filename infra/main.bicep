@@ -323,10 +323,14 @@ resource storageConnectionStringSecret 'Microsoft.KeyVault/vaults/secrets@2023-0
   }
 }
 
-// NOTE: Azure OpenAI API key is NOT stored in Key Vault during deployment
-// because Cognitive Services defaults disableLocalAuth=true and Bicep cannot
-// reliably override it. Use `./infra/collect-env.sh` after deployment to
-// fetch the key via CLI (which re-enables local auth first).
+// Store Azure OpenAI API key in Key Vault
+resource openAiKeySecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
+  parent: keyVault
+  name: 'openai-api-key'
+  properties: {
+    value: openAi.listKeys().key1
+  }
+}
 
 // ============================================================================
 // Outputs — connection info for the team
