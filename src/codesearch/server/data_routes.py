@@ -36,6 +36,12 @@ class ChunksListResponse(BaseModel):
     total: int
 
 
+class FacetsResponse(BaseModel):
+    repos: list[str]
+    languages: list[str]
+    node_types: list[str]
+
+
 class VectorStats(BaseModel):
     dimensions: int
     norm: float
@@ -62,6 +68,27 @@ class ChunkDetailResponse(BaseModel):
 # GET /api/chunks — paginated chunk browser
 # ---------------------------------------------------------------------------
 
+@router.get("/chunks/facets", response_model=FacetsResponse)
+async def list_chunk_facets(request: Request):
+    """Return distinct filterable values available in the chunks table."""
+    db_conn = _get_index_conn(request)
+    if db_conn is None:
+        return FacetsResponse(repos=[], languages=[], node_types=[])
+
+    try:
+        repos = [r[0] for r in db_conn.execute("SELECT DISTINCT repo_id FROM chunks ORDER BY repo_id").fetchall()]
+        languages = [r[0] for r in db_conn.execute("SELECT DISTINCT language FROM chunks ORDER BY language").fetchall()]
+        node_types = [
+            r[0] for r in db_conn.execute(
+                "SELECT DISTINCT node_type FROM chunks WHERE node_type IS NOT NULL ORDER BY node_type"
+            ).fetchall()
+        ]
+    except Exception:
+        return FacetsResponse(repos=[], languages=[], node_types=[])
+
+    return FacetsResponse(repos=repos, languages=languages, node_types=node_types)
+
+
 @router.get("/chunks", response_model=ChunksListResponse)
 async def list_chunks(
     request: Request,
@@ -70,6 +97,7 @@ async def list_chunks(
     repo: str | None = Query(None, description="Filter by repo_id"),
     language: str | None = Query(None, description="Filter by language"),
     file_path: str | None = Query(None, description="Filter by file path (prefix match)"),
+    node_type: str | None = Query(None, description="Filter by node_type (exact match)"),
 ):
     db_conn = _get_index_conn(request)
     if db_conn is None:
@@ -79,14 +107,35 @@ async def list_chunks(
     params: list[Any] = []
 
     if repo:
-        where_clauses.append("repo_id = ?")
-        params.append(repo)
+        values = [v.strip() for v in repo.split(",") if v.strip()]
+        if len(values) == 1:
+            where_clauses.append("repo_id = ?")
+            params.append(values[0])
+        else:
+            placeholders = ",".join("?" * len(values))
+            where_clauses.append(f"repo_id IN ({placeholders})")
+            params.extend(values)
     if language:
-        where_clauses.append("language = ?")
-        params.append(language)
+        values = [v.strip() for v in language.split(",") if v.strip()]
+        if len(values) == 1:
+            where_clauses.append("language = ?")
+            params.append(values[0])
+        else:
+            placeholders = ",".join("?" * len(values))
+            where_clauses.append(f"language IN ({placeholders})")
+            params.extend(values)
     if file_path:
         where_clauses.append("file_path LIKE ?")
         params.append(f"{file_path}%")
+    if node_type:
+        values = [v.strip() for v in node_type.split(",") if v.strip()]
+        if len(values) == 1:
+            where_clauses.append("node_type = ?")
+            params.append(values[0])
+        else:
+            placeholders = ",".join("?" * len(values))
+            where_clauses.append(f"node_type IN ({placeholders})")
+            params.extend(values)
 
     where_sql = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
 

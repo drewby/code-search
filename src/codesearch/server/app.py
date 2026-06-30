@@ -14,6 +14,8 @@ from codesearch.server.routes import router as search_router
 from codesearch.server.pipeline_routes import router as pipeline_router
 from codesearch.server.eval_routes import router as eval_router
 from codesearch.server.data_routes import router as data_router
+from codesearch.server.experiment_routes import router as experiment_router
+from codesearch.server.config_routes import router as config_router
 
 # ---------------------------------------------------------------------------
 # Application state — populated during lifespan
@@ -92,7 +94,9 @@ def create_app() -> FastAPI:
     app.include_router(search_router, prefix="/api")
     app.include_router(pipeline_router, prefix="/api/pipeline")
     app.include_router(eval_router, prefix="/api/eval")
+    app.include_router(experiment_router, prefix="/api/experiments")
     app.include_router(data_router, prefix="/api")
+    app.include_router(config_router, prefix="/api/config")
 
     # Top-level health endpoint
     @app.get("/api/health")
@@ -108,7 +112,27 @@ def create_app() -> FastAPI:
         db = app.state.db
         if db is None:
             return {"error": {"code": "DATABASE_ERROR", "message": "No database configured"}}
-        return db.get_stats()
+        result = db.get_stats()
+
+        # Augment with index DB stats (chunks live in a separate DB)
+        _cfg = app.state.config
+        if _cfg and hasattr(_cfg, "index") and hasattr(_cfg.index, "db_path"):
+            try:
+                import sqlite3
+                idx_conn = sqlite3.connect(_cfg.index.db_path)
+                result["repos"] = idx_conn.execute(
+                    "SELECT COUNT(DISTINCT repo_id) FROM chunks"
+                ).fetchone()[0]
+                result["chunk_cache"] = idx_conn.execute(
+                    "SELECT COUNT(*) FROM chunks"
+                ).fetchone()[0]
+                result["enrichment_cache"] = idx_conn.execute(
+                    "SELECT COUNT(*) FROM chunk_enrichments"
+                ).fetchone()[0]
+                idx_conn.close()
+            except Exception:
+                pass
+        return result
 
     # --- Serve frontend SPA (production mode) ---
     _mount_frontend(app)

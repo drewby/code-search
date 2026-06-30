@@ -1,47 +1,55 @@
-# Smoke test config — indexes Click (small, well-structured Python repo)
-
 repos:
-  - repo_id: "pallets/click"
-    url: "https://github.com/pallets/click.git"
-    branch: "main"
-
+- repo_id: pallets/click
+  url: https://github.com/pallets/click.git
+  branch: main
+- repo_id: tiangolo/fastapi
+  url: https://github.com/tiangolo/fastapi.git
+  branch: master
 sync:
-  repos_dir: "./data/repos"
+  repos_dir: ./data/repos
   max_file_size_bytes: 1000000
   exclude_patterns:
-    - "node_modules/"
-    - "vendor/"
-    - "__pycache__/"
-    - "dist/"
-    - ".git/"
-    - "tests/"
-    - "docs/"
-    - "examples/"
-
+  - node_modules/
+  - vendor/
+  - __pycache__/
+  - dist/
+  - .git/
+  - tests/
+  - docs/
+  - examples/
 tokenizer:
-  strategy: "tiktoken_cl100k"
-
+  strategy: tiktoken_cl100k
 chunker:
-  strategy: "tree_sitter_function"
+  strategy: tree_sitter_function
   max_chunk_tokens: 1000
   min_chunk_tokens: 50
   overlap_tokens: 100
-
 enrichments:
-  - type: "identity"
-    field_name: "content_vector"
-    language: "code"
-
+- type: identity
+  field_name: content_vector
+  language: code
+  enabled: true
+- type: summary
+  field_name: summary_vector
+  language: en
+  params:
+    model: gpt-4o-mini
+    deployment: gpt-4o-mini
+    api_key_env: AZURE_OPENAI_API_KEY
+    api_base: https://oai-codesearch-dev.openai.azure.com/
+    max_tokens: 150
 embedder:
-  model_id: "text-embedding-3-small"
-  api_key_env: "AZURE_OPENAI_API_KEY"
-  api_base: "https://oai-codesearch-dev.openai.azure.com/"
+  model_id: text-embedding-3-small
+  api_key_env: AZURE_OPENAI_API_KEY
+  api_base: https://oai-codesearch-dev.openai.azure.com/
   batch_size: 100
   max_retries: 3
   rpm: 500
-
 index:
-  target: "sqlite"
-  db_path: "./data/smoke-test.db"
-
-metadata_db: "./data/smoke-test-meta.db"
+  target: sqlite
+  db_path: ./data/exp-summary.db
+retriever:
+  strategy: sqlite_hybrid_rrf
+ranker:
+  strategy: passthrough
+metadata_db: ./data/smoke-test-meta.db

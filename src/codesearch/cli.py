@@ -48,8 +48,12 @@ def index(config_path: str, full: bool) -> None:
     click.echo(f"  Embedder: {config.embedder.model_id}", err=True)
     click.echo(f"  Index target: {config.index.target}", err=True)
 
+    # Initialize metadata DB for run tracking
+    from codesearch.local_db import SQLiteMetadataStore
+    meta_db = SQLiteMetadataStore(config.metadata_db)
+
     sink = CliEventSink()
-    run = run_pipeline(config, incremental=not full, event_sink=sink)
+    run = run_pipeline(config, incremental=not full, event_sink=sink, metadata_db=meta_db)
 
     summary = run.to_summary()
     click.echo("\n--- Pipeline Summary ---", err=True)
@@ -59,7 +63,12 @@ def index(config_path: str, full: bool) -> None:
     click.echo(f"  Repos:      {summary['repos_processed']}", err=True)
     click.echo(f"  Files:      {summary['files_processed']}", err=True)
     click.echo(f"  Chunks:     {summary['chunks_created']}", err=True)
-    click.echo(f"  Embeddings: {summary['embeddings_computed']} new, {summary['embeddings_cached']} cached", err=True)
+    total_embeddings = summary['embeddings_computed'] + summary['embeddings_cached']
+    if total_embeddings > 0:
+        saved_pct = round(summary['embeddings_cached'] / total_embeddings * 100)
+        click.echo(f"  Embeddings: {summary['embeddings_computed']} new, {summary['embeddings_cached']} cached ({saved_pct}% saved)", err=True)
+    else:
+        click.echo(f"  Embeddings: {summary['embeddings_computed']} new, {summary['embeddings_cached']} cached", err=True)
     if summary["errors"]:
         click.echo(f"  Errors:     {len(summary['errors'])}", err=True)
         for err in summary["errors"][:5]:

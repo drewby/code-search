@@ -40,7 +40,6 @@ def config_option(f):
 def eval_cmd(config_path: str, dataset_path: str | None, compare_run_id: str | None, output_path: str | None):
     """Run the eval harness against the current pipeline config."""
     from codesearch.config import load_config
-    from codesearch.db import PostgresMetadataStore
 
     cfg = load_config(config_path)
     db = _get_db(cfg)
@@ -163,7 +162,12 @@ def query_cmd(
         raise SystemExit(1)
 
     retriever_obj = RETRIEVER_REGISTRY[ret_id](cfg)
-    ranker_obj = RANKER_REGISTRY[rnk_id]()
+    ranker_kwargs = {}
+    if cfg and hasattr(cfg, "ranker"):
+        model = getattr(cfg.ranker, "model", None)
+        if model:
+            ranker_kwargs["model_name"] = model
+    ranker_obj = RANKER_REGISTRY[rnk_id](**ranker_kwargs)
 
     # Embed query for vector retrieval
     query_vector = None
@@ -432,7 +436,7 @@ def _get_db(cfg):
     # Fall back to SQLite (local_db)
     try:
         from codesearch.local_db import SQLiteMetadataStore
-        db_path = getattr(cfg, "local_db_path", None) or "./data/codesearch.db"
+        db_path = getattr(cfg, "metadata_db", None) or getattr(cfg, "local_db_path", None) or "./data/codesearch.db"
         store = SQLiteMetadataStore(db_path)
         store.initialize()
         return store

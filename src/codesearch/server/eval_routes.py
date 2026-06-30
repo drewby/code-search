@@ -57,6 +57,9 @@ async def run_eval(
     request: Request,
     dataset_path: str | None = Query(None, description="Path to eval dataset JSON"),
     compare_to: str | None = Query(None, description="Previous run_id for delta comparison"),
+    retriever: str | None = Query(None, description="Retriever strategy override"),
+    ranker: str | None = Query(None, description="Ranker strategy override"),
+    top_k: int | None = Query(None, ge=1, le=100, description="Top-K results to evaluate"),
 ):
     db = request.app.state.db
     cfg = request.app.state.config
@@ -74,7 +77,12 @@ async def run_eval(
         )
 
     run_id = db.create_eval_run(
-        config_snapshot=cfg.model_dump() if cfg and hasattr(cfg, "model_dump") else {},
+        config_snapshot={
+            **(cfg.model_dump() if cfg and hasattr(cfg, "model_dump") else {}),
+            **({"retriever_override": retriever} if retriever else {}),
+            **({"ranker_override": ranker} if ranker else {}),
+            **({"top_k_override": top_k} if top_k else {}),
+        },
         dataset_version="v1",
         dataset_path=dataset_path,
     )
@@ -84,6 +92,9 @@ async def run_eval(
         results = harness.run(
             dataset_path=dataset_path,
             compare_to=compare_to,
+            retriever_override=retriever,
+            ranker_override=ranker,
+            top_k_override=top_k,
         )
 
         metrics = results.get("metrics", {})
@@ -152,6 +163,11 @@ def _format_eval_result(row: dict[str, Any] | None) -> EvalRunResult:
             ndcg_at_10_delta=comparison_raw.get("ndcg_at_10_delta"),
         )
 
+    per_query_raw = row.get("per_query_json")
+    if isinstance(per_query_raw, str):
+        import json
+        per_query_raw = json.loads(per_query_raw)
+
     return EvalRunResult(
         run_id=str(row["run_id"]),
         status=row.get("status", "unknown"),
@@ -168,7 +184,7 @@ def _format_eval_result(row: dict[str, Any] | None) -> EvalRunResult:
             latency_p95_ms=metrics_raw.get("latency_p95_ms"),
             latency_p99_ms=metrics_raw.get("latency_p99_ms"),
         ),
-        per_query_type=row.get("per_query_json"),
+        per_query_type=per_query_raw,
         comparison=comparison,
         created_at=str(row.get("created_at", "")),
     )

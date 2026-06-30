@@ -31,6 +31,11 @@ class PipelineRunRequest(BaseModel):
     config_path: str | None = None
     repo: str | None = None
     incremental: bool = True
+    chunker_strategy: str | None = None
+    max_chunk_tokens: int | None = None
+    min_chunk_tokens: int | None = None
+    overlap_tokens: int | None = None
+    enrichment_enabled: bool | None = None
 
 
 class PipelineRunSummary(BaseModel):
@@ -130,7 +135,7 @@ async def run_pipeline(request: Request, body: PipelineRunRequest):
     cfg_path = body.config_path or request.app.state.config_path
     thread = threading.Thread(
         target=_run_pipeline_thread,
-        args=(run_id, cfg_path, body.repo, body.incremental, sink, request.app.state.db),
+        args=(run_id, cfg_path, body.repo, body.incremental, sink, request.app.state.db, body),
         daemon=True,
     )
     thread.start()
@@ -154,6 +159,7 @@ def _run_pipeline_thread(
     incremental: bool,
     sink: SSEEventSink,
     db: Any,
+    body: PipelineRunRequest | None = None,
 ) -> None:
     """Execute the pipeline in a background thread."""
     global _current_run_id
@@ -161,8 +167,22 @@ def _run_pipeline_thread(
         from codesearch.config import load_config
         cfg = load_config(config_path)
 
+        # Apply config overrides from request
+        if body:
+            if body.chunker_strategy and hasattr(cfg, "chunker"):
+                cfg.chunker.strategy = body.chunker_strategy
+            if body.max_chunk_tokens is not None and hasattr(cfg, "chunker"):
+                cfg.chunker.max_chunk_tokens = body.max_chunk_tokens
+            if body.min_chunk_tokens is not None and hasattr(cfg, "chunker"):
+                cfg.chunker.min_chunk_tokens = body.min_chunk_tokens
+            if body.overlap_tokens is not None and hasattr(cfg, "chunker"):
+                cfg.chunker.overlap_tokens = body.overlap_tokens
+            if body.enrichment_enabled is not None and hasattr(cfg, "enrichments"):
+                if not body.enrichment_enabled:
+                    cfg.enrichments = []
+
         from codesearch.pipeline import run_pipeline
-        run_pipeline(cfg, incremental=incremental, event_sink=sink)
+        run_pipeline(cfg, incremental=incremental, event_sink=sink, metadata_db=db)
 
     except ImportError as exc:
         sink.emit({"type": "pipeline_error", "error": f"Module not available: {exc}"})
