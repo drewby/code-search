@@ -121,6 +121,117 @@ class EvalResult:
 class EvalHarness:
     """Runs a retriever + ranker against an eval dataset and computes metrics."""
 
+    def __init__(self, cfg: Any | None = None):
+        self.cfg = cfg
+
+    def run(
+        self,
+        dataset_path: str | None = None,
+        compare_to: str | None = None,
+        retriever_override: str | None = None,
+        ranker_override: str | None = None,
+        top_k_override: int | None = None,
+        metadata_db=None,
+    ) -> dict[str, Any]:
+        """High-level convenience: load dataset, build retriever/ranker from config, run eval.
+
+        Returns a dict with 'metrics', 'per_query_type', 'result' keys.
+        """
+        from codesearch.search import RETRIEVER_REGISTRY, RANKER_REGISTRY
+
+        cfg = self.cfg
+        # Resolve dataset path
+        ds_path = dataset_path or "eval/dataset.json"
+        if cfg and hasattr(cfg, "eval"):
+            eval_cfg = cfg.eval if not isinstance(cfg.eval, dict) else type("X", (), cfg.eval)()
+            ds_path = getattr(eval_cfg, "dataset_path", None) or ds_path
+
+        dataset = self.load_dataset(ds_path)
+
+        # Build retriever from config (with override)
+        ret_id = retriever_override or "sqlite_hybrid_rrf"
+        if not retriever_override and cfg and hasattr(cfg, "retriever"):
+            ret_id = getattr(cfg.retriever, "strategy", ret_id)
+        if ret_id not in RETRIEVER_REGISTRY:
+            ret_id = "sqlite_hybrid_rrf"
+        retriever = RETRIEVER_REGISTRY[ret_id](
+            db_path=cfg.index.db_path, strategy_id=ret_id,
+        )
+
+        # Build ranker from config (with override)
+        ranker_id = ranker_override or "passthrough"
+        if not ranker_override and cfg and hasattr(cfg, "ranker"):
+            ranker_id = getattr(cfg.ranker, "strategy", ranker_id)
+        if ranker_id not in RANKER_REGISTRY:
+            ranker_id = "passthrough"
+        ranker_kwargs = {}
+        if cfg and hasattr(cfg, "ranker"):
+            model = getattr(cfg.ranker, "model", None)
+            if model:
+                ranker_kwargs["model_name"] = model
+        ranker = RANKER_REGISTRY[ranker_id](**ranker_kwargs)
+
+        # Build embed function
+        embed_fn = None
+        if cfg and hasattr(cfg, "embedder"):
+            try:
+                from codesearch.embedders import EMBEDDER_REGISTRY
+                embedder_cls = EMBEDDER_REGISTRY.get(cfg.embedder.model_id)
+                if embedder_cls:
+                    embedder = embedder_cls(cfg.embedder)
+                    embed_fn = lambda q: embedder.embed_single(q, f"query:{q}")
+            except Exception:
+                pass
+
+        result = self.run_eval(
+            retriever=retriever,
+            ranker=ranker,
+            dataset=dataset,
+            embed_fn=embed_fn,
+            top_k_rank=top_k_override or 10,
+            config={"retriever": ret_id, "ranker": ranker_id, "top_k": top_k_override or 10},
+        )
+
+        # Format as dict for the route/CLI
+        metrics = {
+            "mrr": result.mrr_score,
+            "ndcg_at_5": result.ndcg_at_5,
+            "ndcg_at_10": result.ndcg_at_10,
+            "recall_at_10": result.recall_at_10,
+            "recall_at_100": result.recall_at_100,
+            "precision_at_10": result.precision_at_10,
+        }
+
+        per_query_type = result.metrics_by_category
+
+        # Persist to metadata DB if provided (works from CLI and programmatic use)
+        if metadata_db is not None:
+            try:
+                config_snapshot = {
+                    "retriever": ret_id,
+                    "ranker": ranker_id,
+                    "top_k": top_k_override or 10,
+                }
+                eval_run_id = metadata_db.create_eval_run(
+                    config_snapshot=config_snapshot,
+                    dataset_version=dataset.version,
+                )
+                metadata_db.complete_eval_run(
+                    eval_run_id,
+                    status="completed",
+                    metrics_json=metrics,
+                    per_query_json=per_query_type,
+                )
+            except Exception:
+                pass  # Don't fail eval because of DB issues
+
+        return {
+            "metrics": metrics,
+            "per_query_type": per_query_type,
+            "result": result,
+            "comparison": None,  # TODO: implement comparison
+        }
+
     # -- Dataset loading ------------------------------------------------------
 
     @staticmethod

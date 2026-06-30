@@ -221,19 +221,29 @@ class SQLiteMetadataStore:
         def _count(table: str) -> int:
             return self.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]  # noqa: S608
 
-        stats: dict = {}
-        for table in ("repos", "indexing_runs", "chunk_cache", "enrichment_cache"):
+        def _safe_count(table: str) -> int:
             try:
-                stats[table] = _count(table)
+                return _count(table)
             except Exception:
-                stats[table] = 0
+                return 0
 
-        # query_history / eval tables may not exist yet
-        for table in ("query_history", "eval_runs", "eval_judgments"):
-            try:
-                stats[table] = _count(table)
-            except Exception:
-                stats[table] = 0
+        # Derive stats from actual schema
+        # repos = distinct repo_id values in chunks
+        try:
+            repos = self.conn.execute(
+                "SELECT COUNT(DISTINCT repo_id) FROM chunks"
+            ).fetchone()[0]
+        except Exception:
+            repos = 0
+
+        stats: dict = {
+            "repos": repos,
+            "indexing_runs": _safe_count("indexing_runs"),
+            "chunk_cache": _safe_count("chunks"),
+            "enrichment_cache": _safe_count("chunk_enrichments"),
+            "query_history": _safe_count("query_history"),
+            "eval_runs": _safe_count("eval_runs"),
+        }
         return stats
 
     # --- Query history ---
@@ -419,7 +429,74 @@ class SQLiteMetadataStore:
                 judged_by       TEXT NOT NULL,
                 created_at      TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS experiments (
+                experiment_id   TEXT PRIMARY KEY,
+                name            TEXT NOT NULL,
+                hypothesis      TEXT NOT NULL,
+                changes         TEXT NOT NULL,
+                config_json     TEXT NOT NULL,
+                baseline_run_id TEXT,
+                eval_run_id     TEXT,
+                status          TEXT NOT NULL DEFAULT 'pending',
+                outcome         TEXT,
+                metrics_json    TEXT,
+                baseline_metrics_json TEXT,
+                created_at      TEXT NOT NULL,
+                completed_at    TEXT
+            );
         """)
+
+    # --- Experiments ---
+
+    def create_experiment(self, *, name: str, hypothesis: str, changes: str,
+                          config: dict, baseline_run_id: str | None = None) -> str:
+        self._ensure_query_tables()
+        import uuid as _uuid
+        eid = str(_uuid.uuid4())
+        self.conn.execute("""
+            INSERT INTO experiments (experiment_id, name, hypothesis, changes, config_json,
+                baseline_run_id, status, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, 'pending', datetime('now'))
+        """, (eid, name, hypothesis, changes, json.dumps(config), baseline_run_id))
+        self.conn.commit()
+        return eid
+
+    def complete_experiment(self, experiment_id: str, *, status: str,
+                            eval_run_id: str | None = None, outcome: str | None = None,
+                            metrics: dict | None = None,
+                            baseline_metrics: dict | None = None) -> None:
+        self._ensure_query_tables()
+        self.conn.execute("""
+            UPDATE experiments SET status=?, eval_run_id=?, outcome=?,
+                metrics_json=?, baseline_metrics_json=?, completed_at=datetime('now')
+            WHERE experiment_id=?
+        """, (
+            status, eval_run_id, outcome,
+            json.dumps(metrics) if metrics else None,
+            json.dumps(baseline_metrics) if baseline_metrics else None,
+            experiment_id,
+        ))
+        self.conn.commit()
+
+    def list_experiments(self, *, limit: int = 50, offset: int = 0) -> tuple[list[dict], int]:
+        self._ensure_query_tables()
+        total = self.conn.execute("SELECT COUNT(*) FROM experiments").fetchone()[0]
+        cur = self.conn.execute(
+            "SELECT * FROM experiments ORDER BY created_at DESC LIMIT ? OFFSET ?",
+            (limit, offset),
+        )
+        cols = [d[0] for d in cur.description]
+        return [dict(zip(cols, r)) for r in cur.fetchall()], total
+
+    def get_experiment(self, experiment_id: str) -> dict | None:
+        self._ensure_query_tables()
+        cur = self.conn.execute("SELECT * FROM experiments WHERE experiment_id = ?", (experiment_id,))
+        row = cur.fetchone()
+        if row is None:
+            return None
+        cols = [d[0] for d in cur.description]
+        return dict(zip(cols, row))
 
     def close(self) -> None:
         self.conn.close()
