@@ -164,7 +164,8 @@ def load_config(config_path: str | Path) -> PipelineConfig:
     rnk_raw = raw.get("ranker", {})
     ranker = RankerConfig(
         strategy=rnk_raw.get("strategy", "passthrough"),
-        params={k: v for k, v in rnk_raw.items() if k != "strategy"},
+        model=rnk_raw.get("model"),
+        params={k: v for k, v in rnk_raw.items() if k not in ("strategy", "model")},
     )
 
     return PipelineConfig(

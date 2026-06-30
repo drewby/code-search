@@ -18,6 +18,7 @@ from codesearch.models import (
     EnrichmentConfig,
     IndexingRun,
     PipelineConfig,
+    compute_pipeline_config_hash,
 )
 from codesearch.sync.git_syncer import RepoSyncer
 from codesearch.tokenizers import TOKENIZER_REGISTRY
@@ -193,6 +194,7 @@ def run_pipeline(
     config: PipelineConfig,
     incremental: bool = True,
     event_sink: EventSink | None = None,
+    metadata_db=None,
 ) -> IndexingRun:
     """Run the full ingestion pipeline: sync → chunk → enrich → embed → write."""
     sink = event_sink or NullEventSink()
@@ -253,6 +255,20 @@ def run_pipeline(
         raise ValueError(f"Unknown index writer: {config.index.target}")
     writer = writer_cls(config.index)
 
+    # Compute a config hash for embedding dedup — if the config hasn't changed
+    # and the chunk content is the same, we skip re-embedding entirely.
+    pipeline_config_hash = compute_pipeline_config_hash(
+        chunker_strategy=config.chunker.strategy,
+        max_chunk_tokens=config.chunker.max_chunk_tokens,
+        min_chunk_tokens=config.chunker.min_chunk_tokens,
+        overlap_tokens=config.chunker.overlap_tokens,
+        embedder_model_id=config.embedder.model_id,
+        enrichment_types=[e.enrichment_type for e in config.enrichments if e.enabled],
+    )
+    # Pass config hash to writer for storage
+    if hasattr(writer, "_config_hash"):
+        writer._config_hash = pipeline_config_hash
+
     run = IndexingRun.start(config)
 
     try:
@@ -311,10 +327,25 @@ def run_pipeline(
                     action="chunked", chunks_created=len(chunks),
                 ))
 
-                for chunk in chunks:
+                for chunk_idx, chunk in enumerate(chunks):
+                    # Config-hash dedup: skip if chunk exists with same config
+                    if hasattr(writer, 'chunk_exists_with_config') and \
+                       writer.chunk_exists_with_config(chunk.chunk_id, pipeline_config_hash):
+                        sink.emit(EmbeddingCached(
+                            chunk_id=chunk.chunk_id, field_name="*",
+                        ))
+                        run.embeddings_cached += 1
+                        continue
+
                     sink.emit(ChunkCreated(
                         chunk_id=chunk.chunk_id, content_hash=chunk.content_hash,
                     ))
+
+                    # Progress logging
+                    total_done = run.chunks_created + run.embeddings_cached + 1
+                    if total_done % 50 == 0 or total_done == 1:
+                        log.info("Progress: %d chunks processed (%d new, %d cached)",
+                                 total_done, run.chunks_created, run.embeddings_cached)
 
                     # 1:N enrichments per chunk
                     enrichments = enricher.enrich(chunk)
@@ -391,4 +422,12 @@ def run_pipeline(
             pass
 
     sink.emit(PipelineCompleted(run_id=run.run_id, summary=run.to_summary()))
+
+    # Persist run to metadata DB (works for both CLI and server)
+    if metadata_db is not None:
+        try:
+            metadata_db.record_indexing_run(run.to_summary())
+        except Exception as e:
+            log.warning("Failed to persist indexing run: %s", e)
+
     return run

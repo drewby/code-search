@@ -195,8 +195,8 @@ class RepoSyncer:
             cwd=repo_dir,
         )
 
-        # Checkout new version
-        self._run_git(["checkout", f"origin/{repo.branch}", "--", "."], cwd=repo_dir)
+        # Update working tree AND HEAD to the new SHA
+        self._run_git(["reset", "--hard", f"origin/{repo.branch}"], cwd=repo_dir)
 
         files = self._parse_diff(repo, repo_dir, diff_output, new_sha)
 

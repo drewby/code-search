@@ -68,6 +68,7 @@ class SQLiteIndexWriter:
         self.metrics = IndexWriterMetrics()
         self._batch: list[tuple[Chunk, list[Enrichment], dict[str, list[float]]]] = []
         self._batch_size = 500
+        self._config_hash: str = ""  # Set by pipeline before writing
         self._ensure_schema()
 
     # ------------------------------------------------------------------
@@ -87,6 +88,7 @@ class SQLiteIndexWriter:
                 end_line        INTEGER NOT NULL,
                 token_count     INTEGER NOT NULL,
                 content_hash    TEXT NOT NULL,
+                config_hash     TEXT DEFAULT '',
                 parent_scope    TEXT DEFAULT '',
                 node_type       TEXT DEFAULT '',
                 imports         TEXT DEFAULT '[]',
@@ -153,11 +155,24 @@ class SQLiteIndexWriter:
                 VALUES (new.rowid, new.chunk_id, new.content, new.file_path, new.parent_scope);
             END;
         """)
+        # Migrate existing DBs: add config_hash column if missing
+        try:
+            self.conn.execute("SELECT config_hash FROM chunks LIMIT 1")
+        except sqlite3.OperationalError:
+            self.conn.execute("ALTER TABLE chunks ADD COLUMN config_hash TEXT DEFAULT ''")
         self.conn.commit()
 
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
+
+    def chunk_exists_with_config(self, chunk_id: str, config_hash: str) -> bool:
+        """Check if a chunk already exists with the same config hash (embeddings still valid)."""
+        cur = self.conn.execute(
+            "SELECT 1 FROM chunks WHERE chunk_id = ? AND config_hash = ?",
+            (chunk_id, config_hash),
+        )
+        return cur.fetchone() is not None
 
     def add(self, chunk: Chunk, enrichments: list[Enrichment], vectors: dict[str, list[float]]) -> None:
         self._batch.append((chunk, enrichments, vectors))
@@ -197,14 +212,15 @@ class SQLiteIndexWriter:
                     INSERT INTO chunks (
                         chunk_id, repo_id, file_path, language, content,
                         start_line, end_line, token_count, content_hash,
-                        parent_scope, node_type, imports
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        config_hash, parent_scope, node_type, imports
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(chunk_id) DO UPDATE SET
                         content = excluded.content,
                         start_line = excluded.start_line,
                         end_line = excluded.end_line,
                         token_count = excluded.token_count,
                         content_hash = excluded.content_hash,
+                        config_hash = excluded.config_hash,
                         parent_scope = excluded.parent_scope,
                         node_type = excluded.node_type,
                         imports = excluded.imports,
@@ -212,8 +228,8 @@ class SQLiteIndexWriter:
                 """, (
                     chunk.chunk_id, chunk.repo_id, chunk.file_path, chunk.language,
                     chunk.content, chunk.start_line, chunk.end_line, chunk.token_count,
-                    chunk.content_hash, chunk.metadata.parent_scope, chunk.metadata.node_type,
-                    json.dumps(chunk.metadata.imports),
+                    chunk.content_hash, self._config_hash, chunk.metadata.parent_scope,
+                    chunk.metadata.node_type, json.dumps(chunk.metadata.imports),
                 ))
 
                 # Upsert vectors

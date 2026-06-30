@@ -109,6 +109,26 @@ def compute_enrichment_cache_key(
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
+def compute_pipeline_config_hash(
+    chunker_strategy: str,
+    max_chunk_tokens: int,
+    min_chunk_tokens: int,
+    overlap_tokens: int,
+    embedder_model_id: str,
+    enrichment_types: list[str],
+) -> str:
+    """Hash of pipeline config that affects chunk identity and embeddings.
+
+    If this hash matches what's stored in the DB, the chunk's embeddings
+    are still valid — no need to re-embed.
+    """
+    raw = (
+        f"{chunker_strategy}:{max_chunk_tokens}:{min_chunk_tokens}:{overlap_tokens}"
+        f":{embedder_model_id}:{','.join(sorted(enrichment_types))}"
+    )
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
 # ---------------------------------------------------------------------------
 # Pipeline config models
 # ---------------------------------------------------------------------------
@@ -176,6 +196,7 @@ class RetrieverConfig:
 @dataclass
 class RankerConfig:
     strategy: str = "passthrough"
+    model: str | None = None
     params: dict = field(default_factory=dict)
 
 
@@ -233,6 +254,8 @@ class IndexingRun:
             duration = (self.completed_at - self.started_at).total_seconds()
         return {
             "run_id": self.run_id,
+            "started_at": self.started_at.isoformat() if self.started_at else None,
+            "completed_at": self.completed_at.isoformat() if self.completed_at else None,
             "status": self.status,
             "duration_seconds": duration,
             "repos_processed": self.repos_processed,
