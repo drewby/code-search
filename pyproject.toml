@@ -6,7 +6,19 @@ build-backend = "hatchling.build"
 name = "codesearch"
 version = "0.1.0"
 description = "Code search with embedding pipelines, vector search, and hybrid retrieval"
+readme = "README.md"
+license = "MIT"
 requires-python = ">=3.12"
+authors = [
+    { name = "Drew Robbins" },
+]
+keywords = ["code-search", "embeddings", "vector-search", "retrieval"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "License :: OSI Approved :: MIT License",
+]
 dependencies = [
     "click>=8.0",
     "pyyaml>=6.0",
