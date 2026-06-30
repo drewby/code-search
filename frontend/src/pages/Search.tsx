@@ -1,12 +1,14 @@
 import { useState } from "react";
 import CodeBlock from "../components/CodeBlock";
+import InfoTooltip from "../components/InfoTooltip";
 import { fetchSearch, fetchCompare, fetchQueryHistory, type SearchResponse, type SearchResult, type QueryHistoryItem } from "../api";
+import { RETRIEVAL_DEFINITIONS } from "../lib/definitions";
 
 export default function Search() {
   const [query, setQuery] = useState("");
   const [repo, setRepo] = useState("");
   const [language, setLanguage] = useState("");
-  const [retriever, setRetriever] = useState("hybrid_rrf");
+  const [retriever, setRetriever] = useState("sqlite_hybrid_rrf");
   const [ranker, setRanker] = useState("passthrough");
   const [results, setResults] = useState<SearchResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -14,7 +16,7 @@ export default function Search() {
   const [history, setHistory] = useState<QueryHistoryItem[]>([]);
   const [showHistory, setShowHistory] = useState(false);
   const [compareMode, setCompareMode] = useState(false);
-  const [retrieverB, setRetrieverB] = useState("bm25_only");
+  const [retrieverB, setRetrieverB] = useState("sqlite_bm25_only");
   const [compareResults, setCompareResults] = useState<any>(null);
 
   async function handleSearch(e: React.FormEvent) {
@@ -92,7 +94,7 @@ export default function Search() {
           </button>
         </div>
 
-        <div className="flex flex-wrap gap-2 text-xs">
+        <div className="flex flex-wrap gap-2 text-xs items-center">
           <input
             type="text"
             value={repo}
@@ -107,23 +109,33 @@ export default function Search() {
             placeholder="Language"
             className="bg-gray-900 border border-gray-700 rounded px-2 py-1 text-gray-300 w-28"
           />
-          <select
-            value={retriever}
-            onChange={(e) => setRetriever(e.target.value)}
-            className="bg-gray-900 border border-gray-700 rounded px-2 py-1 text-gray-300"
+          <InfoTooltip
+            term={RETRIEVAL_DEFINITIONS[retriever === "sqlite_hybrid_rrf" ? "hybrid_rrf" : retriever === "sqlite_vector_only" ? "vector" : "bm25"].term}
+            definition={RETRIEVAL_DEFINITIONS[retriever === "sqlite_hybrid_rrf" ? "hybrid_rrf" : retriever === "sqlite_vector_only" ? "vector" : "bm25"].definition}
           >
-            <option value="hybrid_rrf">Hybrid RRF</option>
-            <option value="vector_only">Vector Only</option>
-            <option value="bm25_only">BM25 Only</option>
-          </select>
-          <select
-            value={ranker}
-            onChange={(e) => setRanker(e.target.value)}
-            className="bg-gray-900 border border-gray-700 rounded px-2 py-1 text-gray-300"
+            <select
+              value={retriever}
+              onChange={(e) => setRetriever(e.target.value)}
+              className="bg-gray-900 border border-gray-700 rounded px-2 py-1 text-gray-300"
+            >
+              <option value="sqlite_hybrid_rrf">Hybrid RRF</option>
+              <option value="sqlite_vector_only">Vector Only</option>
+              <option value="sqlite_bm25_only">BM25 Only</option>
+            </select>
+          </InfoTooltip>
+          <InfoTooltip
+            term={RETRIEVAL_DEFINITIONS[ranker === "cross_encoder" ? "cross_encoder" : "passthrough"].term}
+            definition={RETRIEVAL_DEFINITIONS[ranker === "cross_encoder" ? "cross_encoder" : "passthrough"].definition}
           >
+            <select
+              value={ranker}
+              onChange={(e) => setRanker(e.target.value)}
+              className="bg-gray-900 border border-gray-700 rounded px-2 py-1 text-gray-300"
+            >
             <option value="passthrough">Passthrough</option>
             <option value="cross_encoder">Cross Encoder</option>
           </select>
+          </InfoTooltip>
           <label className="flex items-center gap-1 text-gray-400">
             <input
               type="checkbox"
@@ -139,9 +151,9 @@ export default function Search() {
               onChange={(e) => setRetrieverB(e.target.value)}
               className="bg-gray-900 border border-gray-700 rounded px-2 py-1 text-gray-300"
             >
-              <option value="bm25_only">BM25 Only (B)</option>
-              <option value="vector_only">Vector Only (B)</option>
-              <option value="hybrid_rrf">Hybrid RRF (B)</option>
+              <option value="sqlite_bm25_only">BM25 Only (B)</option>
+              <option value="sqlite_vector_only">Vector Only (B)</option>
+              <option value="sqlite_hybrid_rrf">Hybrid RRF (B)</option>
             </select>
           )}
         </div>

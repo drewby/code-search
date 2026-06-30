@@ -112,7 +112,16 @@ export function fetchStrategies(): Promise<{ stages: Record<string, { strategy_i
   return get<any>(`${BASE}/pipeline/strategies`);
 }
 
-export function triggerPipeline(body: { config_path?: string; repo?: string; incremental?: boolean }): Promise<Response> {
+export function triggerPipeline(body: {
+  config_path?: string;
+  repo?: string;
+  incremental?: boolean;
+  chunker_strategy?: string;
+  max_chunk_tokens?: number;
+  min_chunk_tokens?: number;
+  overlap_tokens?: number;
+  enrichment_enabled?: boolean;
+}): Promise<Response> {
   return fetch(`${BASE}/pipeline/run`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -142,11 +151,23 @@ export function fetchEvalResults(limit = 20, offset = 0): Promise<{ results: Eva
   return get<{ results: EvalRun[]; total: number }>(`${BASE}/eval/results`, { limit, offset });
 }
 
-export function triggerEval(compareTo?: string): Promise<EvalRun> {
-  return get<EvalRun>(`${BASE}/eval/run`, { compare_to: compareTo });
+export function triggerEval(compareTo?: string, config?: { retriever?: string; ranker?: string; top_k?: number }): Promise<EvalRun> {
+  return get<EvalRun>(`${BASE}/eval/run`, {
+    compare_to: compareTo,
+    retriever: config?.retriever,
+    ranker: config?.ranker,
+    top_k: config?.top_k,
+  });
 }
 
 // --- Chunks (data explorer) ---
+export interface ChunkEnrichment {
+  type: string;
+  field: string;
+  text: string;
+  model?: string;
+}
+
 export interface Chunk {
   chunk_id: string;
   repo_id: string;
@@ -160,6 +181,17 @@ export interface Chunk {
   content_hash?: string;
   parent_scope?: string;
   node_type?: string;
+  enrichments?: ChunkEnrichment[];
+}
+
+export interface Facets {
+  repos: string[];
+  languages: string[];
+  node_types: string[];
+}
+
+export function fetchFacets(): Promise<Facets> {
+  return get<Facets>(`${BASE}/chunks/facets`);
 }
 
 export function fetchChunks(params: {
@@ -168,12 +200,13 @@ export function fetchChunks(params: {
   repo?: string;
   language?: string;
   file_path?: string;
+  node_type?: string;
 }): Promise<{ chunks: Chunk[]; total: number }> {
   return get<{ chunks: Chunk[]; total: number }>(`${BASE}/chunks`, params as Record<string, string | number | undefined>);
 }
 
-export function fetchChunkDetail(chunkId: string): Promise<Chunk & { vector_stats?: { dimensions: number; norm: number } }> {
-  return get<any>(`${BASE}/chunk/${chunkId}`);
+export function fetchChunkDetail(chunkId: string): Promise<Chunk & { vector_stats?: { dimensions: number; norm: number }; enrichments?: ChunkEnrichment[] }> {
+  return get<any>(`${BASE}/chunks/${chunkId}`);
 }
 
 // --- Query history ---
@@ -189,4 +222,92 @@ export interface QueryHistoryItem {
 
 export function fetchQueryHistory(limit = 20): Promise<{ queries: QueryHistoryItem[]; total: number }> {
   return get<{ queries: QueryHistoryItem[]; total: number }>(`${BASE}/query-history`, { limit });
+}
+
+// --- Experiments ---
+export interface Experiment {
+  experiment_id: string;
+  name: string;
+  hypothesis: string;
+  changes: string;
+  config: Record<string, unknown>;
+  baseline_run_id: string | null;
+  eval_run_id: string | null;
+  status: string;
+  outcome: string | null;
+  metrics: Record<string, number> | null;
+  baseline_metrics: Record<string, number> | null;
+  created_at: string;
+  completed_at: string | null;
+}
+
+export function fetchExperiments(limit = 50): Promise<{ experiments: Experiment[]; total: number }> {
+  return get<{ experiments: Experiment[]; total: number }>("/api/experiments", { limit });
+}
+
+export function createExperiment(body: {
+  name: string;
+  hypothesis: string;
+  changes: string;
+  config: Record<string, unknown>;
+  baseline_run_id?: string;
+}): Promise<Experiment> {
+  return post<Experiment>("/api/experiments", body);
+}
+
+// --- Config ---
+export interface RepoInfo {
+  repo_id: string;
+  url: string;
+  branch: string;
+}
+
+export interface PipelineConfigResponse {
+  repos: RepoInfo[];
+  sync: {
+    repos_dir: string;
+    max_file_size_bytes: number;
+    exclude_patterns: string[];
+  };
+  tokenizer: Record<string, unknown>;
+  chunker: {
+    strategy: string;
+    max_chunk_tokens: number;
+    min_chunk_tokens: number;
+    overlap_tokens: number;
+  };
+  enrichments: { type: string; field_name: string; language: string; enabled: boolean }[];
+  embedder: {
+    model_id: string;
+    batch_size: number;
+    max_retries: number;
+    rpm: number;
+    dimensions: number | null;
+  };
+  index: { target: string; db_path: string };
+  retriever: { strategy: string; [key: string]: unknown };
+  ranker: { strategy: string; [key: string]: unknown };
+  metadata_db: string;
+}
+
+export function fetchConfig(): Promise<PipelineConfigResponse> {
+  return get<PipelineConfigResponse>(`${BASE}/config`);
+}
+
+export function addRepo(body: { url: string; branch?: string; repo_id?: string }): Promise<RepoInfo> {
+  return post<RepoInfo>(`${BASE}/config/repos`, body);
+}
+
+async function del<T>(path: string, body?: unknown): Promise<T> {
+  const res = await fetch(path, {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) throw new Error(`API ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
+export function removeRepo(repoId: string): Promise<{ status: string; repo_id: string }> {
+  return del<{ status: string; repo_id: string }>(`${BASE}/config/repos`, { repo_id: repoId });
 }

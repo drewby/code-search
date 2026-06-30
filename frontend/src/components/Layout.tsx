@@ -2,10 +2,14 @@ import { NavLink, Outlet } from "react-router-dom";
 
 const links = [
   { to: "/", label: "Dashboard", icon: "⊞" },
+  { to: "/experiments", label: "Experiments", icon: "🧪" },
   { to: "/pipeline", label: "Pipeline", icon: "⟳" },
-  { to: "/search", label: "Search", icon: "⌕" },
   { to: "/eval", label: "Evaluation", icon: "◈" },
+  { to: "/search", label: "Search", icon: "⌕" },
   { to: "/data", label: "Data Explorer", icon: "☰" },
+  { to: "/learn", label: "Learn", icon: "📖" },
+  { to: "/team", label: "Squad", icon: "👾" },
+  { to: "/skills", label: "Skills", icon: "⚡" },
 ];
 
 export default function Layout() {
@@ -39,9 +43,27 @@ export default function Layout() {
       </nav>
 
       {/* Main content */}
-      <main className="flex-1 overflow-y-auto p-6">
-        <Outlet />
-      </main>
+      <div className="flex-1 flex flex-col overflow-hidden">
+        {/* Top bar with settings */}
+        <header className="flex items-center justify-end px-6 py-3 border-b border-gray-800 shrink-0">
+          <NavLink
+            to="/settings"
+            className={({ isActive }) =>
+              `flex items-center gap-1.5 px-3 py-1.5 rounded text-sm transition-colors ${
+                isActive
+                  ? "bg-indigo-600/20 text-indigo-300"
+                  : "text-gray-400 hover:bg-gray-800 hover:text-gray-200"
+              }`
+            }
+          >
+            <span>⚙</span>
+            Config
+          </NavLink>
+        </header>
+        <main className="flex-1 overflow-y-auto p-6">
+          <Outlet />
+        </main>
+      </div>
     </div>
   );
 }

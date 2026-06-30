@@ -1,29 +1,47 @@
 import { useEffect, useState } from "react";
 import CodeBlock from "../components/CodeBlock";
 import DataTable from "../components/DataTable";
-import { fetchChunks, fetchChunkDetail, type Chunk } from "../api";
+import MultiSelectDropdown from "../components/MultiSelectDropdown";
+import { fetchChunks, fetchChunkDetail, fetchFacets, type Chunk, type ChunkEnrichment } from "../api";
 
 export default function DataExplorer() {
   const [chunks, setChunks] = useState<Chunk[]>([]);
   const [total, setTotal] = useState(0);
   const [offset, setOffset] = useState(0);
-  const [repoFilter, setRepoFilter] = useState("");
-  const [langFilter, setLangFilter] = useState("");
-  const [selected, setSelected] = useState<(Chunk & { vector_stats?: { dimensions: number; norm: number } }) | null>(null);
+  const [repoFilter, setRepoFilter] = useState<string[]>([]);
+  const [langFilter, setLangFilter] = useState<string[]>([]);
+  const [typeFilter, setTypeFilter] = useState<string[]>([]);
+  const [selected, setSelected] = useState<(Chunk & { vector_stats?: { dimensions: number; norm: number }; enrichments?: ChunkEnrichment[] }) | null>(null);
   const [loading, setLoading] = useState(false);
+
+  const [facetRepos, setFacetRepos] = useState<string[]>([]);
+  const [facetLanguages, setFacetLanguages] = useState<string[]>([]);
+  const [facetNodeTypes, setFacetNodeTypes] = useState<string[]>([]);
+
   const limit = 25;
 
   useEffect(() => {
+    fetchFacets()
+      .then((f) => {
+        setFacetRepos(f.repos || []);
+        setFacetLanguages(f.languages || []);
+        setFacetNodeTypes(f.node_types || []);
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
     loadChunks();
-  }, [offset, repoFilter, langFilter]);
+  }, [offset, repoFilter, langFilter, typeFilter]);
 
   function loadChunks() {
     setLoading(true);
     fetchChunks({
       limit,
       offset,
-      repo: repoFilter || undefined,
-      language: langFilter || undefined,
+      repo: repoFilter.length > 0 ? repoFilter.join(",") : undefined,
+      language: langFilter.length > 0 ? langFilter.join(",") : undefined,
+      node_type: typeFilter.length > 0 ? typeFilter.join(",") : undefined,
     })
       .then((r) => {
         setChunks(r.chunks);
@@ -47,22 +65,29 @@ export default function DataExplorer() {
       <h2 className="text-xl font-semibold">Data Explorer</h2>
 
       {/* Filters */}
-      <div className="flex gap-2 text-xs">
-        <input
-          type="text"
-          value={repoFilter}
-          onChange={(e) => { setRepoFilter(e.target.value); setOffset(0); }}
-          placeholder="Filter by repo"
-          className="bg-gray-900 border border-gray-700 rounded px-2 py-1 text-gray-300 w-40"
+      <div className="flex flex-wrap gap-3 items-end text-xs">
+        <MultiSelectDropdown
+          label="Repo"
+          options={facetRepos}
+          selected={repoFilter}
+          onChange={(v) => { setRepoFilter(v); setOffset(0); }}
+          placeholder="All repos"
         />
-        <input
-          type="text"
-          value={langFilter}
-          onChange={(e) => { setLangFilter(e.target.value); setOffset(0); }}
-          placeholder="Filter by language"
-          className="bg-gray-900 border border-gray-700 rounded px-2 py-1 text-gray-300 w-32"
+        <MultiSelectDropdown
+          label="Language"
+          options={facetLanguages}
+          selected={langFilter}
+          onChange={(v) => { setLangFilter(v); setOffset(0); }}
+          placeholder="All languages"
         />
-        <span className="text-gray-500 self-center">
+        <MultiSelectDropdown
+          label="Type"
+          options={facetNodeTypes}
+          selected={typeFilter}
+          onChange={(v) => { setTypeFilter(v); setOffset(0); }}
+          placeholder="All types"
+        />
+        <span className="text-gray-500 self-end pb-1">
           {total} chunks total · Page {Math.floor(offset / limit) + 1}
         </span>
       </div>
@@ -112,6 +137,7 @@ export default function DataExplorer() {
                 <p>Repo: {selected.repo_id}</p>
                 <p>Language: {selected.language}</p>
                 <p>Lines: {selected.start_line}–{selected.end_line}</p>
+                {selected.node_type && <p>Type: {selected.node_type}</p>}
                 {selected.parent_scope && <p>Scope: {selected.parent_scope}</p>}
                 {selected.token_count != null && <p>Tokens: {selected.token_count}</p>}
                 {selected.content_hash && <p>Hash: <span className="font-mono">{selected.content_hash.slice(0, 12)}…</span></p>}
@@ -121,6 +147,30 @@ export default function DataExplorer() {
                   </p>
                 )}
               </div>
+
+              {/* Enrichments */}
+              {selected.enrichments && selected.enrichments.length > 0 && (
+                <div className="border-t border-gray-800 pt-3">
+                  <h4 className="text-xs font-medium text-gray-400 uppercase tracking-wide mb-2">Enrichments</h4>
+                  <div className="space-y-2">
+                    {selected.enrichments.map((e, i) => (
+                      <div key={i} className="bg-gray-800 rounded p-2">
+                        <div className="flex items-center gap-2 mb-1">
+                          <span className="text-[10px] uppercase tracking-wide bg-blue-900/50 text-blue-300 px-1.5 py-0.5 rounded">
+                            {e.type}
+                          </span>
+                          <span className="text-[10px] text-gray-500">{e.field}</span>
+                          {e.model && (
+                            <span className="text-[10px] text-gray-600 ml-auto">{e.model}</span>
+                          )}
+                        </div>
+                        <p className="text-xs text-gray-300 whitespace-pre-wrap">{e.text}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <CodeBlock code={selected.content} language={selected.language} startLine={selected.start_line} />
             </div>
           ) : (
